@@ -1,12 +1,12 @@
 import React from "react";
 import { AVATAR_META, renderAvatarSvg } from "../lib/avatars";
 
-export function FrigaLogo({ compact = false }) {
-  return (
-    <div className={`inline-flex items-center select-none ${compact ? "gap-2.5" : "gap-3.5"}`}>
+export function FrigaLogo({ compact = false, onClick, hideWordmarkMobile = false, className = "" }) {
+  const inner = (
+    <>
       <svg
         className={`shrink-0 drop-shadow-[0_10px_20px_rgba(99,102,241,0.34)] ${
-          compact ? "w-11 h-11" : "w-14 h-14 sm:w-[68px] sm:h-[68px]"
+          compact ? "w-8 h-8 sm:w-10 sm:h-10" : "w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16"
         }`}
         viewBox="0 0 64 64"
         fill="none"
@@ -32,14 +32,27 @@ export function FrigaLogo({ compact = false }) {
         <path d="M44 29V31.8M44 48.2V51M33 40H35.8M52.2 40H55" stroke="#fde047" strokeWidth="2.6" strokeLinecap="round" />
       </svg>
       <span
-        className={`friga-wordmark font-extrabold tracking-tight leading-none ${
-          compact ? "text-2xl" : "text-3xl sm:text-[2.15rem]"
-        }`}
+        className={`friga-wordmark font-extrabold tracking-tight ${
+          compact ? "text-lg sm:text-2xl" : "text-xl min-[390px]:text-2xl sm:text-[2.1rem]"
+        } ${hideWordmarkMobile ? "hidden sm:inline-block" : ""}`}
       >
         FrigaGames
       </span>
-    </div>
+    </>
   );
+
+  const baseCls = `inline-flex items-center select-none min-w-0 shrink-0 ${
+    compact ? "gap-2" : "gap-2.5 sm:gap-3.5"
+  } ${onClick ? "cursor-pointer bg-transparent border-0 p-0 text-left hover:opacity-90 active:scale-[0.98] transition" : ""} ${className}`;
+
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} className={baseCls} title="Go to FrigaGames Hub" aria-label="Go to FrigaGames Hub">
+        {inner}
+      </button>
+    );
+  }
+  return <div className={baseCls}>{inner}</div>;
 }
 
 export function CritterAvatar({ avatar = "fox", animClass = "", className = "w-10 h-10", bgFallback }) {

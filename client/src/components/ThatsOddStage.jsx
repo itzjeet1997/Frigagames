@@ -14,7 +14,7 @@ export function ThatsOddStage({ roomState, sendWs }) {
         <span className="text-xs font-bold px-3 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
           {cat.emoji || "💡"} {cat.label || "Prompt"}
         </span>
-        <h2 className="text-xl sm:text-2xl font-extrabold">{g.prompt || ""}</h2>
+        <h2 className="text-xl sm:text-2xl font-extrabold leading-[1.24] break-words max-w-full">{g.prompt || ""}</h2>
       </div>
 
       {g.phase === "answering" && (
@@ -95,11 +95,11 @@ export function ThatsOddStage({ roomState, sendWs }) {
                           : ""
                   }`}
                 >
-                  <div className="flex justify-between items-center text-xs font-bold text-[var(--text-muted)]">
-                    <span>{card.authorName || card.label}</span>
-                    {card.isCommon && <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600">🐑 Common</span>}
+                  <div className="flex justify-between items-center gap-2 text-xs font-bold text-[var(--text-muted)]">
+                    <span className="truncate min-w-0">{card.authorName || card.label}</span>
+                    {card.isCommon && <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 shrink-0">🐑 Common</span>}
                   </div>
-                  <div className="text-base font-extrabold">{card.text}</div>
+                  <div className="text-base font-extrabold leading-[1.3] break-words [overflow-wrap:anywhere]">{card.text}</div>
 
                   {g.phase === "voting" ? (
                     roomState.isSpectator ? (

@@ -124,24 +124,47 @@ function releaseWakeLock() {
 }
 
 function initViewportSizing() {
+  let baseVw = window.innerWidth || 1024;
+  let baseVh = window.innerHeight || 768;
+  let kbBlurTimer = null;
+
+  const isTextInput = (el) => {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === "TEXTAREA") return !el.readOnly && !el.disabled;
+    if (tag === "INPUT") {
+      const type = (el.type || "text").toLowerCase();
+      return !["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "hidden"].includes(type) && !el.readOnly && !el.disabled;
+    }
+    return false;
+  };
+
   const syncViewport = () => {
     const vw = window.innerWidth || 1024;
     const vh = window.visualViewport ? window.visualViewport.height : (window.innerHeight || 768);
     if (vh) document.documentElement.style.setProperty("--app-vh", `${Math.round(vh)}px`);
 
-    const minDim = Math.min(vw, vh);
-    const ratio = vw / Math.max(1, vh);
+    if (Math.abs(vw - baseVw) > 60 || vh > baseVh) {
+      baseVw = vw;
+      baseVh = Math.max(vh, window.innerHeight || vh);
+    }
+    const minDim = Math.min(baseVw, baseVh);
+    const ratio = baseVw / Math.max(1, baseVh);
     let device = "desktop";
-    if (vh <= 540 && ratio > 1.25) device = "phone-land";
-    else if (vw <= 390) device = "phone-sm";
-    else if (vw <= 679) device = "phone";
-    else if (vw <= 1024 && ratio <= 1.05) device = "tablet-port";
-    else if (vw <= 1180) device = "tablet-land";
+    if (baseVh <= 540 && ratio > 1.25) device = "phone-land";
+    else if (baseVw <= 390) device = "phone-sm";
+    else if (baseVw <= 679) device = "phone";
+    else if (baseVw <= 1024 && ratio <= 1.05) device = "tablet-port";
+    else if (baseVw <= 1180) device = "tablet-land";
     document.documentElement.setAttribute("data-device", device);
 
-    // Ratio & dimension adaptive root font size (13.2px on tiny phones up to 17.5px on wide screens)
+    // Ratio & dimension adaptive root font size anchored to baseline viewport
     const basePx = Math.max(13.2, Math.min(17.5, 11.4 + (minDim * 0.0042) + (ratio > 1.3 ? 0.6 : 0)));
     document.documentElement.style.setProperty("--fluid-font", `${basePx.toFixed(2)}px`);
+
+    if (document.documentElement.hasAttribute("data-kb") && views.arena?.classList.contains("active")) {
+      window.scrollTo(0, 0);
+    }
 
     const accAv = $("acc-avatars");
     if (accAv && !accAv.dataset.userToggled) {
@@ -151,11 +174,41 @@ function initViewportSizing() {
   syncViewport();
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", syncViewport);
+    window.visualViewport.addEventListener("scroll", syncViewport);
   }
   if (typeof window.addEventListener === "function") {
     window.addEventListener("resize", syncViewport);
   }
   if (typeof document.addEventListener === "function") {
+    document.addEventListener("focusin", (e) => {
+      const target = e.target;
+      if (!isTextInput(target)) return;
+      clearTimeout(kbBlurTimer);
+      const inArena = Boolean(views.arena?.classList.contains("active"));
+      const kbKind = target.id === "arena-chat-input" ? "chat" : inArena ? "stage" : "form";
+      document.documentElement.setAttribute("data-kb", kbKind);
+      if (document.body) document.body.classList.add("kb-open");
+      syncViewport();
+      [140, 320].forEach((ms) => {
+        setTimeout(() => {
+          if (document.activeElement !== target) return;
+          if (kbKind !== "chat" && typeof target.scrollIntoView === "function") {
+            target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          }
+          if (kbKind === "chat" || kbKind === "stage") window.scrollTo(0, 0);
+        }, ms);
+      });
+    });
+    document.addEventListener("focusout", () => {
+      clearTimeout(kbBlurTimer);
+      kbBlurTimer = setTimeout(() => {
+        if (!isTextInput(document.activeElement)) {
+          document.documentElement.removeAttribute("data-kb");
+          if (document.body) document.body.classList.remove("kb-open");
+          syncViewport();
+        }
+      }, 90);
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible" && state.roomCode) {
         acquireWakeLock();
@@ -177,12 +230,28 @@ function getTokenKey(roomCode) {
   return `friga_token_${roomCode.toUpperCase()}`;
 }
 
-function getShareUrl(roomCode) {
+function getSiteUrl() {
   const isLocalHost =
     window.location.hostname === "localhost" ||
     window.location.hostname === "127.0.0.1";
-  const base = isLocalHost && state.lanOrigin ? state.lanOrigin : window.location.origin;
+  return isLocalHost && state.lanOrigin ? state.lanOrigin : window.location.origin;
+}
+
+function getShareUrl(roomCode) {
+  const base = getSiteUrl();
   return `${base}/?room=${encodeURIComponent(roomCode)}`;
+}
+
+function setLoadingOverlay(text) {
+  const ov = $("loading-overlay");
+  const tx = $("loading-overlay-text");
+  if (!ov || !tx) return;
+  if (text) {
+    tx.textContent = text;
+    ov.classList.remove("hidden");
+  } else {
+    ov.classList.add("hidden");
+  }
 }
 
 function updateMuteButtons() {
@@ -272,8 +341,24 @@ async function fetchServerInfo() {
 }
 
 function initLogosAndTheme() {
+  const goHome = () => {
+    if (state.roomCode) {
+      state.manualLeave = true;
+      sendWs({ type: "leave_room" });
+      state.roomCode = "";
+      if (state.ws) try { state.ws.close(); } catch (_) {}
+      const url = new URL(window.location.href);
+      url.searchParams.delete("room");
+      url.searchParams.delete("mode");
+      window.history.replaceState({}, "", url.toString());
+    }
+    showView("home");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
   $("home-logo-slot").innerHTML = renderFrigaLogo(false);
   $("lobby-logo-slot").innerHTML = renderFrigaLogo(true);
+  $("home-logo-slot").addEventListener("click", goHome);
+  $("lobby-logo-slot").addEventListener("click", goHome);
   applyTheme(state.theme);
 
   const toggle = () => applyTheme(state.theme === "light" ? "dark" : "light");
@@ -390,6 +475,7 @@ function connectAndJoin({ create, spectator = false, audience = false, reconnect
   state.manualLeave = false;
 
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  setLoadingOverlay(create ? "Creating gathering..." : `Joining room ${code}...`);
   const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
   state.ws = ws;
 
@@ -441,6 +527,7 @@ function connectAndJoin({ create, spectator = false, audience = false, reconnect
 function handleServerMessage(msg) {
   switch (msg.type) {
     case "join_error": {
+      setLoadingOverlay("");
       const errEl = $("home-error");
       errEl.textContent = msg.message || "Could not join room.";
       errEl.classList.remove("hidden");
@@ -467,6 +554,7 @@ function handleServerMessage(msg) {
       break;
     }
     case "room_state": {
+      setLoadingOverlay("");
       state.roomCode = msg.roomCode;
       state.youId = msg.youId;
       state.isSpectator = Boolean(msg.isSpectator);
@@ -711,7 +799,7 @@ function renderLobby() {
     if (isHost && p.id !== state.youId) {
       const actions = document.createElement("div");
       actions.className = "player-row-actions";
-      if (p.connected && !p.isBot) {
+      if (p.connected) {
         const makeHost = document.createElement("button");
         makeHost.className = "btn btn-glass btn-xs";
         makeHost.title = `Transfer host to ${p.name}`;
@@ -728,10 +816,6 @@ function renderLobby() {
     }
     list.appendChild(li);
   });
-
-  const hasBots = state.players.some((p) => p.isBot);
-  $("bot-controls-row").classList.toggle("hidden", !isHost);
-  $("btn-clear-bots").classList.toggle("hidden", !hasBots);
 
   $("settings-role-note").textContent = isHost
     ? `Dedicated ${meta.name} room — customize rules below (exit to Hub to pick another game)`
@@ -877,7 +961,7 @@ function renderArena() {
       delta.textContent = `+${p.roundPoints}`;
       scoreCol.appendChild(delta);
     }
-    if (you && you.isHost && p.id !== state.youId && p.connected && !p.isBot) {
+    if (you && you.isHost && p.id !== state.youId && p.connected) {
       const hostBtn = document.createElement("button");
       hostBtn.className = "btn btn-ghost btn-xs";
       hostBtn.title = `Transfer host to ${p.name}`;
@@ -1424,15 +1508,21 @@ function spawnFloatingReaction(emoji) {
 
 /* ================= INVITE & TOOLBAR SETUP ================= */
 function openInviteModal() {
-  if (!state.roomCode) return;
-  const shareUrl = getShareUrl(state.roomCode);
-  $("modal-room-code").textContent = state.roomCode;
+  const isRoom = Boolean(state.roomCode);
+  const shareUrl = isRoom ? getShareUrl(state.roomCode) : getSiteUrl();
+  $("invite-modal-title").textContent = isRoom ? "Invite Friends" : "Share FrigaGames";
+  $("invite-modal-subtitle").textContent = isRoom
+    ? "Friends on the same Wi-Fi (or cloud link) can scan this QR code with their phone camera:"
+    : "Have friends scan this QR code to open FrigaGames on their phone:";
+  $("invite-code-row").classList.toggle("hidden", !isRoom);
+  $("btn-open-tv").classList.toggle("hidden", !isRoom);
+  $("modal-room-code").textContent = state.roomCode || "----";
   $("invite-url-input").value = shareUrl;
   $("qr-container").innerHTML = generateQrSvg(shareUrl, 210);
   const isLoopback = shareUrl.includes("127.0.0.1") || shareUrl.includes("localhost");
   $("invite-lan-note").textContent = isLoopback
     ? "⚠️ This link uses localhost/127.0.0.1, which only works on this Mac. Run python3 server.py in Terminal for a Wi-Fi IP that phones can reach."
-    : "📶 Wi-Fi link ready — make sure friends are on the same Wi-Fi (and server is running in Terminal so macOS allows phone access).";
+    : "📶 Link ready — friends can scan or open the link straight from their phone!";
   $("btn-native-share").classList.toggle("hidden", !navigator.share);
   $("modal-invite").classList.remove("hidden");
   sound.playModal();
@@ -1574,8 +1664,6 @@ function initControls() {
     board.clearAndEmit();
   });
 
-  $("btn-add-bot").addEventListener("click", () => sendWs({ type: "add_bot" }));
-  $("btn-clear-bots").addEventListener("click", () => sendWs({ type: "remove_bots" }));
   $("btn-open-tv").addEventListener("click", () => {
     if (!state.roomCode) return;
     window.open(`${getShareUrl(state.roomCode)}&mode=tv`, "_blank", "noopener");
@@ -1614,7 +1702,10 @@ function initControls() {
     extendBtn.addEventListener("click", () => sendWs({ type: "extend_timer" }));
   }
 
-  $("btn-start-game").addEventListener("click", () => sendWs({ type: "start_game" }));
+  $("btn-start-game").addEventListener("click", () => {
+    setLoadingOverlay("Starting game...");
+    sendWs({ type: "start_game" });
+  });
 
   const leaveRoom = () => {
     state.manualLeave = true;
@@ -1645,6 +1736,8 @@ function initControls() {
     }
   });
 
+  const qrHome = $("btn-qr-home");
+  if (qrHome) qrHome.addEventListener("click", openInviteModal);
   $("btn-lobby-invite").addEventListener("click", openInviteModal);
   $("btn-arena-invite").addEventListener("click", openInviteModal);
   $("btn-close-invite").addEventListener("click", () => $("modal-invite").classList.add("hidden"));

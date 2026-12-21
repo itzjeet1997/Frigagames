@@ -13,6 +13,7 @@ export function LobbyView({
   onOpenInvite,
   onCopyShareLink,
   onLeave,
+  onStartGame,
   sendWs,
   onUpdateSettings,
 }) {
@@ -22,7 +23,6 @@ export function LobbyView({
   const isHost = Boolean(you && you.isHost);
   const meta = GAME_META[roomState.gameId] || GAME_META.ink_rush;
   const activeCount = players.filter((p) => p.connected && !p.isAudience).length;
-  const hasBots = players.some((p) => p.isBot);
   const modifiers = getActiveModifiersList(roomState.gameId, roomState.settings);
   const nightRanked = [...players]
     .filter((p) => (p.nightWins || 0) > 0 || (p.nightScore || 0) > 0)
@@ -30,12 +30,12 @@ export function LobbyView({
 
   return (
     <section className="relative z-10 max-w-6xl mx-auto px-3 sm:px-6 py-4 flex flex-col gap-4">
-      <header className="glass-bar rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-3">
-          <FrigaLogo compact />
+      <header className="glass-bar rounded-2xl px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <FrigaLogo compact onClick={onLeave} />
           <button
             type="button"
-            className="btn-glass px-3 py-1.5 text-xs"
+            className="btn-glass px-2.5 sm:px-3 py-1.5 text-xs shrink-0"
             onClick={onCopyShareLink}
             title="Tap to copy room link"
           >
@@ -91,7 +91,7 @@ export function LobbyView({
                   </div>
                   {isHost && p.id !== roomState.youId && (
                     <div className="flex items-center gap-1 shrink-0">
-                      {p.connected && !p.isBot && (
+                      {p.connected && (
                         <button
                           type="button"
                           className="btn-glass px-2 py-1 text-[11px]"
@@ -112,19 +112,6 @@ export function LobbyView({
                 </li>
               ))}
             </ul>
-
-            {isHost && (
-              <div className="flex gap-2">
-                <button type="button" className="btn-glass px-3 py-1.5 text-xs" onClick={() => sendWs({ type: "add_bot" })}>
-                  🤖 Add Practice Bot
-                </button>
-                {hasBots && (
-                  <button type="button" className="btn-glass px-3 py-1.5 text-xs" onClick={() => sendWs({ type: "remove_bots" })}>
-                    Clear Bots
-                  </button>
-                )}
-              </div>
-            )}
           </section>
 
           <section className="glass-card p-4 flex flex-col gap-2.5">
@@ -219,7 +206,7 @@ export function LobbyView({
                 type="button"
                 disabled={activeCount < meta.minPlayers}
                 className="btn-primary py-3.5 text-base w-full"
-                onClick={() => sendWs({ type: "start_game" })}
+                onClick={onStartGame}
               >
                 Start {meta.name} →
               </button>

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { animateActionsToCanvas, CANVAS_H, CANVAS_W, exportCanvasReel, renderActionsToCanvas } from "../lib/canvas";
 import { GAME_META } from "../lib/gameMeta";
-import { CritterAvatar } from "./CritterAvatar";
+import { CritterAvatar, FrigaLogo } from "./CritterAvatar";
 
 function GalleryCard({ item, onToast }) {
   const cvsRef = useRef(null);
@@ -81,13 +81,19 @@ export function PodiumView({ roomState, podiumData, isHost, onPlayAgain, onLeave
   const medals = ["🥇", "🥈", "🥉"];
 
   return (
-    <section className="relative z-10 max-w-4xl mx-auto px-4 py-8 flex flex-col gap-5">
+    <section className="relative z-10 max-w-4xl mx-auto px-4 py-6 sm:py-8 flex flex-col gap-5">
+      <div className="flex items-center justify-between gap-2">
+        <FrigaLogo compact onClick={onLeave} />
+        <button type="button" className="btn-glass px-3 py-1.5 text-xs" onClick={onLeave}>
+          🚪 Exit Hub
+        </button>
+      </div>
       <header className="text-center flex flex-col items-center gap-2">
         <span className="text-xs font-bold px-3 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
           🏆 Match Complete
         </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold">{meta.name} — Final Standings</h1>
-        {roomState.game?.winReason && <p className="text-sm text-[var(--text-muted)]">{roomState.game.winReason}</p>}
+        <h1 className="text-3xl sm:text-4xl font-extrabold leading-[1.2] break-words">{meta.name} — Final Standings</h1>
+        {roomState.game?.winReason && <p className="text-sm text-[var(--text-muted)] break-words">{roomState.game.winReason}</p>}
       </header>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

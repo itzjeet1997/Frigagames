@@ -17,17 +17,6 @@ if TYPE_CHECKING:
 VOTE_DURATION = 22
 REVEAL_DURATION = 7
 
-BOT_ANSWERS = [
-    "A melting ice cube wearing sunglasses",
-    "Grandma's haunted toaster",
-    "Sparkly duct tape",
-    "An overly confident pigeon",
-    "Leftover birthday garlic bread",
-    "A kazoo solo at midnight",
-    "Expired coupons",
-    "A tiny umbrella for a squirrel",
-]
-
 
 def _norm_answer(text: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s]", "", text.lower()).strip()
@@ -78,22 +67,11 @@ class ThatsOddGame(GamePlugin):
         self.common_counts: Dict[str, int] = {}
 
         self._tick_task: Optional[asyncio.Task] = None
-        self._bot_task: Optional[asyncio.Task] = None
 
     def _answer_time(self) -> int:
         return max(20, min(90, int(self.room.settings.get("odd_answer_time", 40))))
 
-    async def _cancel_bot_task(self) -> None:
-        if self._bot_task and not self._bot_task.done():
-            self._bot_task.cancel()
-            try:
-                await self._bot_task
-            except asyncio.CancelledError:
-                pass
-        self._bot_task = None
-
     async def cleanup(self) -> None:
-        await self._cancel_bot_task()
         if self._tick_task and not self._tick_task.done():
             self._tick_task.cancel()
             try:
@@ -107,7 +85,7 @@ class ThatsOddGame(GamePlugin):
         if len(self.room.connected_players()) < 2:
             await self.room.broadcast({
                 "type": "system_notice",
-                "message": "Need at least 2 players (or add a Practice Bot) to play That's Odd!",
+                "message": "Need at least 2 players to play That's Odd!",
                 "tone": "warn",
             })
             return
@@ -178,7 +156,6 @@ class ThatsOddGame(GamePlugin):
         self.current_prompt = prompt
 
     async def _start_next_round(self) -> None:
-        await self._cancel_bot_task()
         if self.current_round >= self.total_rounds:
             await self._finish_match()
             return
@@ -198,40 +175,7 @@ class ThatsOddGame(GamePlugin):
         self.phase_end_ts = time.monotonic() + self._answer_time()
         await self.room.broadcast_state()
 
-        if any(p.is_bot for p in self.room.connected_players()):
-            self._bot_task = asyncio.create_task(self._bots_submit_answers())
-
-    async def _bots_submit_answers(self) -> None:
-        try:
-            bots = [p for p in self.room.connected_players() if p.is_bot]
-            pool = list(BOT_ANSWERS)
-            random.shuffle(pool)
-            for idx, bot in enumerate(bots):
-                await asyncio.sleep(random.uniform(1.2, 2.5))
-                if self.phase != "answering":
-                    return
-                ans_text = pool[idx % len(pool)]
-                await self.handle_message(bot, "odd_submit_answer", {"text": ans_text})
-        except asyncio.CancelledError:
-            return
-
-    async def _bots_cast_votes(self) -> None:
-        try:
-            bots = [p for p in self.room.connected_players() if p.is_bot]
-            for bot in bots:
-                await asyncio.sleep(random.uniform(1.0, 2.0))
-                if self.phase != "voting":
-                    return
-                targets = [pid for pid in self.answers if pid != bot.id]
-                if targets:
-                    await self.handle_message(bot, "odd_vote", {"targetId": random.choice(targets)})
-                else:
-                    await self.handle_message(bot, "odd_done_voting", {})
-        except asyncio.CancelledError:
-            return
-
     async def _begin_voting(self) -> None:
-        await self._cancel_bot_task()
         if not self.answers:
             await self.room.broadcast({
                 "type": "system_notice",
@@ -255,11 +199,7 @@ class ThatsOddGame(GamePlugin):
         self.phase_end_ts = time.monotonic() + VOTE_DURATION
         await self.room.broadcast_state()
 
-        if any(p.is_bot for p in self.room.connected_players()):
-            self._bot_task = asyncio.create_task(self._bots_cast_votes())
-
     async def _reveal_round(self) -> None:
-        await self._cancel_bot_task()
         self.phase = "reveal"
         self.phase_end_ts = time.monotonic() + REVEAL_DURATION
 

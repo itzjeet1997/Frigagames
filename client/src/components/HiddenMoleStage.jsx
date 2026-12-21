@@ -24,7 +24,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
           <span className="self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
             📂 Category: {g.category || "—"}
           </span>
-          <div className="font-extrabold text-sm sm:text-base">
+          <div className="font-extrabold text-sm sm:text-base leading-[1.3] break-words">
             {isViewerRestricted
               ? g.phase === "round_end"
                 ? `🔑 Secret Word: ${g.secretWord}`
@@ -74,10 +74,10 @@ export function HiddenMoleStage({ roomState, sendWs }) {
               <span className="text-xs text-[var(--text-muted)]">Waiting for first clue...</span>
             ) : (
               (g.clues || []).map((c, idx) => (
-                <div key={idx} className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs">
+                <div key={idx} className="flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs leading-snug">
                   <CritterAvatar avatar={c.avatar} className="w-5 h-5" />
-                  <strong>{c.name}:</strong>
-                  <span>{c.clue}</span>
+                  <strong className="shrink-0">{c.name}:</strong>
+                  <span className="min-w-0 break-words [overflow-wrap:anywhere]">{c.clue}</span>
                 </div>
               ))
             )}
@@ -152,7 +152,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
                     }`}
                   >
                     <CritterAvatar avatar={p.avatar} className="w-11 h-11" />
-                    <strong className="text-xs">{p.name}</strong>
+                    <strong className="text-xs max-w-full truncate">{p.name}</strong>
                   </button>
                 ))}
             </div>

@@ -36,22 +36,11 @@ class BlitzQuizGame(GamePlugin):
         self.fastest_hit: Dict[str, float] = {}
 
         self._tick_task: Optional[asyncio.Task] = None
-        self._bot_task: Optional[asyncio.Task] = None
 
     def _q_time(self) -> int:
         return max(10, min(40, int(self.room.settings.get("blitz_time", 18))))
 
-    async def _cancel_bot_task(self) -> None:
-        if self._bot_task and not self._bot_task.done():
-            self._bot_task.cancel()
-            try:
-                await self._bot_task
-            except asyncio.CancelledError:
-                pass
-        self._bot_task = None
-
     async def cleanup(self) -> None:
-        await self._cancel_bot_task()
         if self._tick_task and not self._tick_task.done():
             self._tick_task.cancel()
             try:
@@ -93,7 +82,6 @@ class BlitzQuizGame(GamePlugin):
         await self.room.broadcast_state()
 
     async def _next_question(self) -> None:
-        await self._cancel_bot_task()
         if self.current_round >= self.total_rounds:
             await self._finish_match()
             return
@@ -118,25 +106,7 @@ class BlitzQuizGame(GamePlugin):
         self.phase_end_ts = self.question_start_ts + self.question_duration
         await self.room.broadcast_state()
 
-        if any(p.is_bot for p in self.room.connected_players()):
-            self._bot_task = asyncio.create_task(self._bots_answer())
-
-    async def _bots_answer(self) -> None:
-        try:
-            for bot in list(self.room.connected_players()):
-                if bot.is_bot and self.phase == "question":
-                    await asyncio.sleep(random.uniform(1.2, 3.0))
-                    if self.phase != "question":
-                        return
-                    opts = self.current_q.get("options", [])
-                    ans = int(self.current_q.get("answer", 0))
-                    pick = ans if random.random() < 0.7 else random.randrange(max(1, len(opts)))
-                    await self.handle_message(bot, "blitz_answer", {"choice": pick})
-        except asyncio.CancelledError:
-            return
-
     async def _reveal_question(self) -> None:
-        await self._cancel_bot_task()
         self.phase = "reveal"
         self.phase_end_ts = time.monotonic() + REVEAL_SECONDS
 

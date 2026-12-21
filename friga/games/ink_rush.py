@@ -106,7 +106,6 @@ class InkRushGame(GamePlugin):
         self.drawer_total_pts: Dict[str, int] = {}
 
         self._tick_task: Optional[asyncio.Task] = None
-        self._bot_task: Optional[asyncio.Task] = None
 
     def _settings(self) -> Dict[str, Any]:
         return self.room.settings
@@ -120,17 +119,7 @@ class InkRushGame(GamePlugin):
     def _max_hints(self) -> int:
         return max(0, min(4, int(self._settings().get("max_hints", 2))))
 
-    async def _cancel_bot_task(self) -> None:
-        if self._bot_task and not self._bot_task.done():
-            self._bot_task.cancel()
-            try:
-                await self._bot_task
-            except asyncio.CancelledError:
-                pass
-        self._bot_task = None
-
     async def cleanup(self) -> None:
-        await self._cancel_bot_task()
         if self._tick_task and not self._tick_task.done():
             self._tick_task.cancel()
             try:
@@ -145,7 +134,7 @@ class InkRushGame(GamePlugin):
         if len(connected) < 2:
             await self.room.broadcast({
                 "type": "system_notice",
-                "message": "Need at least 2 players (or add a Practice Bot) to start Sketch Roulette!",
+                "message": "Need at least 2 players to start Sketch Roulette!",
                 "tone": "warn",
             })
             return
@@ -223,7 +212,6 @@ class InkRushGame(GamePlugin):
 
     # ---------------- KNOCK-OFF MODE (Speed-Copy) ----------------
     async def _start_knockoff_round(self) -> None:
-        await self._cancel_bot_task()
         self.knockoff_submissions.clear()
         self.knockoff_votes.clear()
         for p in self.room.players.values():
@@ -235,48 +223,16 @@ class InkRushGame(GamePlugin):
         self.phase_end_ts = time.monotonic() + KNOCKOFF_DRAW_DURATION
         await self.room.broadcast({"type": "draw_clear"})
         await self.room.broadcast_state()
-        if any(p.is_bot for p in self.room.connected_players()):
-            self._bot_task = asyncio.create_task(self._bots_knockoff_draw())
-
-    async def _bots_knockoff_draw(self) -> None:
-        try:
-            for bot in list(self.room.connected_players()):
-                if bot.is_bot and self.phase == "knockoff_draw":
-                    await asyncio.sleep(1.5)
-                    if self.phase != "knockoff_draw":
-                        return
-                    cx, cy = random.randint(250, 650), random.randint(180, 420)
-                    pts = [[cx - 70, cy - 40], [cx + 70, cy - 40], [cx, cy + 70], [cx - 70, cy - 40]]
-                    await self.handle_message(bot, "knockoff_submit", {
-                        "actions": [{"kind": "stroke", "tool": "pen", "color": "#4f46e5", "size": 10, "points": pts}]
-                    })
-        except asyncio.CancelledError:
-            return
 
     async def _start_knockoff_vote(self) -> None:
-        await self._cancel_bot_task()
         if not self.knockoff_submissions:
             await self._advance_knockoff_or_finish()
             return
         self.phase = "knockoff_vote"
         self.phase_end_ts = time.monotonic() + KNOCKOFF_VOTE_DURATION
         await self.room.broadcast_state()
-        if any(p.is_bot for p in self.room.connected_players()):
-            self._bot_task = asyncio.create_task(self._bots_knockoff_vote())
-
-    async def _bots_knockoff_vote(self) -> None:
-        try:
-            for bot in list(self.room.connected_players()):
-                if bot.is_bot and self.phase == "knockoff_vote":
-                    await asyncio.sleep(1.2)
-                    targets = [pid for pid in self.knockoff_submissions if pid != bot.id]
-                    if targets:
-                        await self.handle_message(bot, "knockoff_vote", {"targetId": random.choice(targets)})
-        except asyncio.CancelledError:
-            return
 
     async def _end_knockoff_round(self) -> None:
-        await self._cancel_bot_task()
         tally: Dict[str, int] = {}
         for tid in self.knockoff_votes.values():
             tally[tid] = tally.get(tid, 0) + 1
@@ -313,7 +269,6 @@ class InkRushGame(GamePlugin):
 
     # ---------------- RELAY CHAIN MODE (Telephone) ----------------
     async def _start_relay_round(self) -> None:
-        await self._cancel_bot_task()
         connected = self.room.connected_players()
         if len(connected) < 2:
             await self._finish_match()
@@ -328,7 +283,6 @@ class InkRushGame(GamePlugin):
         await self._advance_relay_step()
 
     async def _advance_relay_step(self) -> None:
-        await self._cancel_bot_task()
         if self.relay_step >= len(self.relay_order):
             self.phase = "relay_reveal"
             self.phase_end_ts = time.monotonic() + 8
@@ -350,9 +304,6 @@ class InkRushGame(GamePlugin):
             self.phase_end_ts = time.monotonic() + RELAY_DRAW_DURATION
             await self.room.broadcast({"type": "draw_clear"})
             await self.room.broadcast_state()
-            p = self.room.players.get(pid)
-            if p and p.is_bot:
-                self._bot_task = asyncio.create_task(self._bot_relay_act(p, True))
         else:
             self.drawer_id = None
             prev_actions = self.relay_chain[-1].get("actions", [])
@@ -361,28 +312,6 @@ class InkRushGame(GamePlugin):
             self.phase_end_ts = time.monotonic() + RELAY_GUESS_DURATION
             await self.room.broadcast_state()
             await self.room.send_to(pid, {"type": "canvas_replay", "actions": self.canvas_actions})
-            p = self.room.players.get(pid)
-            if p and p.is_bot:
-                self._bot_task = asyncio.create_task(self._bot_relay_act(p, False))
-
-    async def _bot_relay_act(self, bot: "Player", is_draw: bool) -> None:
-        try:
-            await asyncio.sleep(2.0)
-            if is_draw and self.phase == "relay_draw" and self.relay_active_id == bot.id:
-                pts = [[300, 200], [550, 200], [425, 420], [300, 200]]
-                await self._handle_draw_event(bot, "draw_stroke", {
-                    "strokeId": f"rb_{self.relay_step}",
-                    "tool": "pen",
-                    "color": "#ec4899",
-                    "size": 10,
-                    "points": pts,
-                    "isStart": True,
-                })
-                await self.handle_message(bot, "relay_submit", {})
-            elif not is_draw and self.phase == "relay_guess" and self.relay_active_id == bot.id:
-                await self.handle_message(bot, "relay_submit", {"text": random.choice(["space taco", "happy cat", "mystery shape"])})
-        except asyncio.CancelledError:
-            return
 
     async def _commit_relay_step(self, guess_text: str = "") -> None:
         p = self.room.players.get(self.relay_active_id or "")
@@ -416,7 +345,6 @@ class InkRushGame(GamePlugin):
 
     # ---------------- CLASSIC MODE ----------------
     async def _start_next_turn(self) -> None:
-        await self._cancel_bot_task()
         while self.turn_queue:
             candidate_id = self.turn_queue.pop(0)
             player = self.room.players.get(candidate_id)
@@ -456,64 +384,11 @@ class InkRushGame(GamePlugin):
         await self.room.broadcast_state()
         drawer = self.room.players.get(self.drawer_id)
         if drawer and drawer.connected:
-            if drawer.is_bot:
-                self._bot_task = asyncio.create_task(self._bot_choose_and_draw(drawer))
-            else:
-                await self.room.send_to(drawer.id, {
-                    "type": "word_choices",
-                    "choices": self.word_choices,
-                    "timeLeft": CHOOSE_DURATION,
-                })
-
-    async def _bot_choose_and_draw(self, bot: "Player") -> None:
-        try:
-            await asyncio.sleep(1.3)
-            if self.phase != "choosing" or self.drawer_id != bot.id:
-                return
-            chosen = random.choice(self.word_choices) if self.word_choices else "rocket"
-            await self._begin_drawing(chosen)
-
-            colors = ["#4f46e5", "#ef4444", "#10b981", "#f59e0b", "#0f172a"]
-            cx, cy = random.randint(320, 580), random.randint(220, 380)
-            for s_idx in range(4):
-                if self.phase != "drawing":
-                    return
-                await asyncio.sleep(1.2)
-                if self.phase != "drawing":
-                    return
-                pts = []
-                r = 60 + s_idx * 24
-                for step in range(9):
-                    ang = (step / 8.0) * math.pi * 2
-                    pts.append([round(cx + math.cos(ang) * r, 1), round(cy + math.sin(ang) * r * 0.75, 1)])
-                await self._handle_draw_event(bot, "draw_stroke", {
-                    "strokeId": f"bot_{s_idx}_{int(time.time())}",
-                    "tool": "pen",
-                    "color": random.choice(colors),
-                    "size": 8,
-                    "points": pts,
-                    "isStart": True,
-                })
-        except asyncio.CancelledError:
-            return
-
-    async def _bot_guess_loop(self) -> None:
-        try:
-            bots = [p for p in self.room.connected_players() if p.is_bot and p.id != self.drawer_id]
-            if not bots:
-                return
-            for bot in bots:
-                await asyncio.sleep(random.uniform(4.0, 9.0))
-                if self.phase != "drawing" or bot.guessed:
-                    return
-                decoy = random.choice(["hmm...", "banana?", "looks cool!", "wait what is that"])
-                await self._handle_chat(bot, decoy)
-                await asyncio.sleep(random.uniform(6.0, 12.0))
-                if self.phase != "drawing" or bot.guessed:
-                    return
-                await self._handle_chat(bot, self.secret_word)
-        except asyncio.CancelledError:
-            return
+            await self.room.send_to(drawer.id, {
+                "type": "word_choices",
+                "choices": self.word_choices,
+                "timeLeft": CHOOSE_DURATION,
+            })
 
     async def _begin_drawing(self, chosen_word: str) -> None:
         self.secret_word = chosen_word
@@ -541,9 +416,6 @@ class InkRushGame(GamePlugin):
                 "type": "secret_word",
                 "word": self.secret_word,
             })
-        if any(p.is_bot and p.id != self.drawer_id for p in self.room.connected_players()):
-            if not self._bot_task or self._bot_task.done():
-                self._bot_task = asyncio.create_task(self._bot_guess_loop())
 
     async def _reveal_one_hint(self) -> None:
         candidates = [
@@ -568,7 +440,6 @@ class InkRushGame(GamePlugin):
     async def _end_turn(self, reason: str) -> None:
         if self.phase not in ("choosing", "drawing"):
             return
-        await self._cancel_bot_task()
         self.phase = "turn_end"
         self.phase_end_ts = time.monotonic() + TURN_END_DURATION
 
@@ -791,8 +662,8 @@ class InkRushGame(GamePlugin):
                     await self._end_turn("skipped")
                 else:
                     self.skip_votes.add(player.id)
-                    humans = [p for p in self.room.connected_players() if not p.is_bot]
-                    needed = max(2, math.ceil(len(humans) / 2))
+                    players = self.room.connected_players()
+                    needed = max(2, math.ceil(len(players) / 2))
                     await self.room.broadcast({
                         "type": "skip_vote_update",
                         "votes": len(self.skip_votes),
@@ -1116,5 +987,5 @@ class InkRushGame(GamePlugin):
             "relayWord": self.secret_word if (self.phase == "relay_draw" and viewer.id == self.relay_active_id) else "",
             "relayChain": self.relay_chain if self.phase == "relay_reveal" else [],
             "skipVotes": len(self.skip_votes),
-            "skipNeeded": max(2, math.ceil(max(1, len([p for p in self.room.connected_players() if not p.is_bot])) / 2)),
+            "skipNeeded": max(2, math.ceil(max(1, len(self.room.connected_players())) / 2)),
         }

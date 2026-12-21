@@ -96,7 +96,7 @@ export function InkRushStage({
   return (
     <div className="w-full max-w-[820px] my-auto flex flex-col items-center gap-2">
       {!hideCanvasForSpecial && (
-        <div className="glass-card relative w-[min(100%,calc(42dvh*1.5))] sm:w-full max-h-[42dvh] sm:max-h-[calc(100dvh-215px)] aspect-[3/2] p-1 sm:p-1.5 rounded-2xl overflow-hidden flex items-center justify-center">
+        <div className="ink-canvas-frame glass-card relative w-[min(100%,calc(42dvh*1.5))] sm:w-full max-h-[42dvh] sm:max-h-[calc(100dvh-215px)] aspect-[3/2] p-1 sm:p-1.5 rounded-2xl overflow-hidden flex items-center justify-center">
           <canvas
             ref={canvasRef}
             width={CANVAS_W}
@@ -434,7 +434,7 @@ export function InkRushStage({
                   }`}
                 >
                   <span>{t.icon}</span>
-                  <small className="text-[10px] font-bold leading-none">{t.label}</small>
+                  <small className="text-[10px] font-bold leading-[1.28]">{t.label}</small>
                 </button>
               ))}
             </div>
@@ -482,7 +482,7 @@ export function InkRushStage({
       )}
 
       {!canDrawNow && !roomState.isSpectator && !isKnockVote && !isRelayReveal && (
-        <div className="glass-bar rounded-full px-3 py-1 flex items-center gap-1.5">
+        <div className="arena-reaction-bar glass-bar rounded-full px-3 py-1 flex items-center gap-1.5">
           <span className="text-[11px] font-semibold text-[var(--text-muted)] mr-1">React:</span>
           {REACTION_EMOJIS.map((em) => (
             <button

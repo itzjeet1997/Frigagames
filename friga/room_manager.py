@@ -1,4 +1,4 @@
-"""Room lifecycle, player sessions, TV spectators, practice bots, and host locking for Friga Games."""
+"""Room lifecycle, player sessions, TV spectators, and host locking for Friga Games."""
 
 import asyncio
 import random
@@ -17,14 +17,6 @@ AVATAR_CHOICES = [
     "lion", "dino", "bunny", "owl",
     "cat", "penguin", "dragon", "ghostie",
 ]
-BOT_PROFILES = [
-    ("PixelBot", "octo"),
-    ("MochiBot", "panda"),
-    ("EchoBot", "owl"),
-    ("FizzBot", "frog"),
-    ("NovaBot", "dragon"),
-    ("BloopBot", "ghostie"),
-]
 COLOR_CHOICES = [
     "#f43f5e", "#ec4899", "#a855f7", "#6366f1",
     "#3b82f6", "#06b6d4", "#10b981", "#f59e0b",
@@ -42,7 +34,6 @@ class Player:
     color: str
     ws: Optional[WebSocketConnection] = None
     is_host: bool = False
-    is_bot: bool = False
     is_audience: bool = False
     connected: bool = True
     score: int = 0
@@ -60,7 +51,6 @@ class Player:
             "avatar": self.avatar,
             "color": self.color,
             "isHost": self.is_host,
-            "isBot": self.is_bot,
             "isAudience": self.is_audience,
             "connected": self.connected,
             "score": self.score,
@@ -125,7 +115,7 @@ class Room:
         return [p for p in self.players.values() if p.connected and p.is_audience]
 
     def connected_humans(self) -> List[Player]:
-        return [p for p in self.players.values() if p.connected and not p.is_bot]
+        return [p for p in self.players.values() if p.connected]
 
     def record_match_results(self, rankings: List[Dict[str, Any]]) -> None:
         if not rankings:
@@ -138,14 +128,11 @@ class Room:
                 if top_score > 0 and p.score == top_score:
                     p.night_wins += 1
 
-    def bot_players(self) -> List[Player]:
-        return [p for p in self.players.values() if p.is_bot]
-
     def find_by_token(self, token: str) -> Optional[Player]:
         if not token:
             return None
         for p in self.players.values():
-            if not p.is_bot and p.token == token:
+            if p.token == token:
                 return p
         return None
 
@@ -154,13 +141,13 @@ class Room:
 
     async def send_to(self, player_id: str, data: Dict[str, Any]) -> None:
         player = self.players.get(player_id)
-        if player and not player.is_bot and player.connected and player.ws and not player.ws.closed:
+        if player and player.connected and player.ws and not player.ws.closed:
             await player.ws.send_json(data)
 
     async def broadcast(self, data: Dict[str, Any]) -> None:
         targets = [
             p.ws for p in self.players.values()
-            if not p.is_bot and p.connected and p.ws and not p.ws.closed
+            if p.connected and p.ws and not p.ws.closed
         ]
         targets.extend(ws for ws in self.spectators.values() if not ws.closed)
         if targets:
@@ -169,7 +156,7 @@ class Room:
     async def broadcast_except(self, skip_player_id: str, data: Dict[str, Any]) -> None:
         targets = [
             p.ws for p in self.players.values()
-            if p.id != skip_player_id and not p.is_bot and p.connected and p.ws and not p.ws.closed
+            if p.id != skip_player_id and p.connected and p.ws and not p.ws.closed
         ]
         targets.extend(ws for ws in self.spectators.values() if not ws.closed)
         if targets:
@@ -179,7 +166,7 @@ class Room:
         players_payload = [p.to_public() for p in self.players.values()]
         tasks = []
         for p in self.players.values():
-            if not p.is_bot and p.connected and p.ws and not p.ws.closed:
+            if p.connected and p.ws and not p.ws.closed:
                 payload = {
                     "type": "room_state",
                     "roomCode": self.code,
@@ -221,7 +208,7 @@ class Room:
 
     def _ensure_host(self) -> Optional[Player]:
         # Once a human host exists in the room (even if briefly reconnecting), nobody else can take host.
-        existing_hosts = [p for p in self.players.values() if p.is_host and not p.is_bot and not p.is_audience]
+        existing_hosts = [p for p in self.players.values() if p.is_host and not p.is_audience]
         if existing_hosts:
             primary = existing_hosts[0]
             for p in existing_hosts[1:]:
@@ -306,7 +293,7 @@ class Room:
 
         player_id = f"p_{secrets.token_hex(4)}"
         player_token = secrets.token_urlsafe(16)
-        is_first = (not audience) and (not any(p.is_host and not p.is_bot and not p.is_audience for p in self.players.values()))
+        is_first = (not audience) and (not any(p.is_host and not p.is_audience for p in self.players.values()))
         player = Player(
             id=player_id,
             token=player_token,
@@ -315,7 +302,6 @@ class Room:
             color=COLOR_CHOICES[len(self.players) % len(COLOR_CHOICES)],
             ws=ws,
             is_host=is_first,
-            is_bot=False,
             is_audience=audience,
             connected=True,
         )
@@ -424,49 +410,6 @@ class Room:
         await self.broadcast_state()
 
     async def handle_room_message(self, player: Player, msg_type: str, payload: Dict[str, Any]) -> None:
-        if msg_type == "add_bot":
-            if not player.is_host or self.game.phase != "lobby":
-                return
-            existing_bots = self.bot_players()
-            if len(existing_bots) >= len(BOT_PROFILES):
-                return
-            used_names = {p.name for p in self.players.values()}
-            for bot_name, bot_av in BOT_PROFILES:
-                if bot_name not in used_names:
-                    bot_id = f"bot_{secrets.token_hex(3)}"
-                    bot = Player(
-                        id=bot_id,
-                        token="",
-                        name=bot_name,
-                        avatar=bot_av,
-                        color=COLOR_CHOICES[len(self.players) % len(COLOR_CHOICES)],
-                        ws=None,
-                        is_host=False,
-                        is_bot=True,
-                        connected=True,
-                    )
-                    self.players[bot.id] = bot
-                    if hasattr(self.game, "_sync_lobby_teams"):
-                        self.game._sync_lobby_teams()
-                    await self.broadcast({
-                        "type": "system_notice",
-                        "message": f"🤖 {bot.name} joined for practice!",
-                        "tone": "join",
-                    })
-                    await self.broadcast_state()
-                    break
-            return
-
-        if msg_type == "remove_bots":
-            if not player.is_host or self.game.phase != "lobby":
-                return
-            for bot in list(self.bot_players()):
-                self.players.pop(bot.id, None)
-            if hasattr(self.game, "_sync_lobby_teams"):
-                self.game._sync_lobby_teams()
-            await self.broadcast_state()
-            return
-
         if msg_type == "update_settings":
             if not player.is_host or self.game.phase != "lobby":
                 return
@@ -591,7 +534,7 @@ class Room:
                 return
             target_id = str(payload.get("targetId", ""))
             target = self.players.get(target_id)
-            if target and target.id != player.id and target.connected and not target.is_bot:
+            if target and target.id != player.id and target.connected:
                 for p in self.players.values():
                     p.is_host = (p.id == target.id)
                 await self.broadcast({

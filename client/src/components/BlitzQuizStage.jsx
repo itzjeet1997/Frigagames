@@ -29,7 +29,7 @@ export function BlitzQuizStage({ roomState, sendWs }) {
             </span>
           )}
         </div>
-        <h2 className={g.questionKind === "emoji" ? "text-4xl sm:text-5xl tracking-widest my-2" : "text-xl sm:text-2xl font-extrabold my-1"}>
+        <h2 className={g.questionKind === "emoji" ? "text-4xl sm:text-5xl tracking-widest leading-tight my-2 break-words max-w-full" : "text-xl sm:text-2xl font-extrabold leading-[1.24] my-1 break-words max-w-full"}>
           {g.prompt || ""}
         </h2>
         {g.phase === "reveal" && g.hint ? (
@@ -66,7 +66,7 @@ export function BlitzQuizStage({ roomState, sendWs }) {
               <span className="w-7 h-7 rounded-lg bg-white/25 flex items-center justify-center text-sm shrink-0">
                 {SHAPES[idx % SHAPES.length]}
               </span>
-              <span className="text-sm sm:text-base">{optText}</span>
+              <span className="text-sm sm:text-base min-w-0 leading-snug break-words">{optText}</span>
             </button>
           );
         })}

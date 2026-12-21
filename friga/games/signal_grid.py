@@ -40,7 +40,6 @@ class SignalGridGame(GamePlugin):
         self.phase_end_ts: float = 0.0
         self.tile_hits: Dict[str, int] = {}
         self._tick_task: Optional[asyncio.Task] = None
-        self._bot_task: Optional[asyncio.Task] = None
 
     def _turn_time(self) -> int:
         return max(0, min(120, int(self.room.settings.get("grid_turn_time", 0))))
@@ -50,17 +49,7 @@ class SignalGridGame(GamePlugin):
             return 0
         return super()._time_left()
 
-    async def _cancel_bot_task(self) -> None:
-        if self._bot_task and not self._bot_task.done():
-            self._bot_task.cancel()
-            try:
-                await self._bot_task
-            except asyncio.CancelledError:
-                pass
-        self._bot_task = None
-
     async def cleanup(self) -> None:
-        await self._cancel_bot_task()
         if self._tick_task and not self._tick_task.done():
             self._tick_task.cancel()
             try:
@@ -107,7 +96,7 @@ class SignalGridGame(GamePlugin):
         if len(connected) < 2:
             await self.room.broadcast({
                 "type": "system_notice",
-                "message": "Need at least 2 players (or add a Practice Bot) to start Blind Matrix!",
+                "message": "Need at least 2 players to start Blind Matrix!",
                 "tone": "warn",
             })
             return
@@ -173,7 +162,6 @@ class SignalGridGame(GamePlugin):
         await self.room.broadcast_state()
         if self._turn_time() > 0:
             self._tick_task = asyncio.create_task(self._ticker_loop())
-        self._schedule_bot_turn()
 
     async def reset_to_lobby(self) -> None:
         await self.cleanup()
@@ -187,39 +175,6 @@ class SignalGridGame(GamePlugin):
 
     def _remaining_count(self, team: str) -> int:
         return sum(1 for tile in self.board if tile["color"] == team and not tile["revealed"])
-
-    def _schedule_bot_turn(self) -> None:
-        if self.phase != "playing":
-            return
-        if self._bot_task and not self._bot_task.done():
-            self._bot_task.cancel()
-        self._bot_task = asyncio.create_task(self._bot_act())
-
-    async def _bot_act(self) -> None:
-        try:
-            await asyncio.sleep(1.5)
-            if self.phase != "playing":
-                return
-            connected = self.room.connected_players()
-            if self.subphase == "clue":
-                lead = next(
-                    (p for p in connected if self.teams.get(p.id) == self.active_team and self.roles.get(p.id) == "lead"),
-                    None,
-                )
-                if lead and lead.is_bot:
-                    await self.handle_message(lead, "grid_give_clue", {"word": "SIGNAL", "count": 1})
-            elif self.subphase == "guess":
-                ops = [p for p in connected if self.teams.get(p.id) == self.active_team and self.roles.get(p.id) == "operative"]
-                if ops and all(p.is_bot for p in ops):
-                    unrevealed_own = [i for i, t in enumerate(self.board) if not t["revealed"] and t["color"] == self.active_team]
-                    unrevealed_any = [i for i, t in enumerate(self.board) if not t["revealed"] and t["color"] != "hazard"]
-                    pick = random.choice(unrevealed_own or unrevealed_any)
-                    await self.handle_message(ops[0], "grid_tap_tile", {"index": pick})
-                    await asyncio.sleep(1.0)
-                    if self.phase == "playing" and self.subphase == "guess":
-                        await self.handle_message(ops[0], "grid_end_turn", {})
-        except asyncio.CancelledError:
-            return
 
     def _compute_awards(self) -> List[Dict[str, str]]:
         awards: List[Dict[str, str]] = []
@@ -311,7 +266,6 @@ class SignalGridGame(GamePlugin):
                         await self._finish_with_winner(None, "⌛ Out of turns in Co-op Squad mode!")
                         return
                     await self.room.broadcast_state()
-                    self._schedule_bot_turn()
         except asyncio.CancelledError:
             return
 
@@ -392,7 +346,6 @@ class SignalGridGame(GamePlugin):
             self.guesses_left = 99 if count == 0 else count + 1
             self._reset_turn_clock()
             await self.room.broadcast_state()
-            self._schedule_bot_turn()
             return
 
         if msg_type == "grid_tap_tile" and self.phase == "playing" and self.subphase == "guess":
@@ -430,7 +383,6 @@ class SignalGridGame(GamePlugin):
                         await self._finish_with_winner(None, "⌛ Out of turns in Co-op Squad mode!")
                         return
                 await self.room.broadcast_state()
-                self._schedule_bot_turn()
                 return
 
             if not self.coop_mode and color in ("red", "blue"):
@@ -446,7 +398,6 @@ class SignalGridGame(GamePlugin):
                 await self._finish_with_winner(None, "⌛ Out of turns in Co-op Squad mode!")
                 return
             await self.room.broadcast_state()
-            self._schedule_bot_turn()
             return
 
         if msg_type == "grid_end_turn" and self.phase == "playing" and self.subphase == "guess":
@@ -457,7 +408,6 @@ class SignalGridGame(GamePlugin):
                 await self._finish_with_winner(None, "⌛ Out of turns in Co-op Squad mode!")
                 return
             await self.room.broadcast_state()
-            self._schedule_bot_turn()
             return
 
         if msg_type == "guess_chat":

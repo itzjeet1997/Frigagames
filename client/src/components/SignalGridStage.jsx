@@ -118,7 +118,7 @@ export function SignalGridStage({ roomState, sendWs }) {
         </div>
       )}
 
-      <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+      <div className="grid grid-cols-5 gap-1 sm:gap-2">
         {(g.tiles || []).map((tile) => {
           const isPending = activePending === tile.index && !tile.revealed;
           const showKeymap = !tile.revealed && isLead && !shield;
@@ -137,13 +137,13 @@ export function SignalGridStage({ roomState, sendWs }) {
                   setPendingIdx(tile.index);
                 }
               }}
-              className={`min-h-[46px] sm:min-h-[60px] rounded-xl p-1 text-[10px] sm:text-xs font-extrabold uppercase tracking-tight border flex items-center justify-center text-center leading-tight transition ${tileColorCls(
+              className={`min-w-0 w-full min-h-[46px] sm:min-h-[60px] rounded-xl px-1 py-1.5 text-[clamp(8.5px,2.3vw,12px)] font-extrabold uppercase tracking-tight border flex items-center justify-center text-center leading-[1.22] overflow-hidden [overflow-wrap:anywhere] transition ${tileColorCls(
                 tile.color,
                 tile.revealed,
                 showKeymap
-              )} ${isPending ? "ring-2 ring-amber-400 scale-105" : ""} ${!disabled ? "hover:scale-[1.03] cursor-pointer" : ""}`}
+              )} ${isPending ? "ring-2 ring-amber-400 scale-[1.03]" : ""} ${!disabled ? "hover:scale-[1.02] cursor-pointer" : ""}`}
             >
-              {isPending ? `CONFIRM\n${tile.word}` : tile.word}
+              <span className="max-w-full whitespace-pre-line">{isPending ? `CONFIRM\n${tile.word}` : tile.word}</span>
             </button>
           );
         })}

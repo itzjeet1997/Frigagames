@@ -19,6 +19,7 @@ export function HomeView({
   onToggleTheme,
   muted,
   onOpenSound,
+  onOpenSiteQr,
   onCreateRoom,
   onJoinRoom,
   albumItems,
@@ -37,24 +38,44 @@ export function HomeView({
 
   return (
     <main className="relative z-10 max-w-5xl mx-auto px-3.5 sm:px-6 py-5 sm:py-8 flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-3">
-        <FrigaLogo compact={false} />
-        <div className="flex items-center gap-2">
-          <button type="button" className="btn-glass w-10 h-10 text-base" onClick={onOpenSound} title="Sound Settings">
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <FrigaLogo
+          compact={false}
+          onClick={() => {
+            setModeTab("host");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            className="btn-glass w-9 h-9 sm:w-10 sm:h-10"
+            onClick={onOpenSiteQr}
+            title="Share QR Code"
+            aria-label="Share QR Code"
+          >
+            <svg className="w-4 h-4 sm:w-[18px] sm:h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.2" />
+              <rect x="14" y="3" width="7" height="7" rx="1.2" />
+              <rect x="3" y="14" width="7" height="7" rx="1.2" />
+              <path d="M14 14h3v3h-3zM20 14v3M14 20h7M20 20v1" />
+            </svg>
+          </button>
+          <button type="button" className="btn-glass w-9 h-9 sm:w-10 sm:h-10 text-sm sm:text-base" onClick={onOpenSound} title="Sound Settings" aria-label="Sound Settings">
             {muted ? "🔇" : "🔊"}
           </button>
-          <button type="button" className="btn-glass px-3.5 h-10 text-xs sm:text-sm" onClick={onToggleTheme}>
-            {theme === "dark" ? "☀️ Light" : "🌙 Dark"}
+          <button type="button" className="btn-glass px-2.5 sm:px-3.5 h-9 sm:h-10 text-xs sm:text-sm" onClick={onToggleTheme} title="Switch Theme" aria-label="Switch Theme">
+            <span>{theme === "dark" ? "☀️" : "🌙"}</span>
+            <span className="hidden min-[420px]:inline">{theme === "dark" ? "Light" : "Dark"}</span>
           </button>
         </div>
       </div>
 
-      <header className="text-center max-w-2xl mx-auto flex flex-col items-center gap-2.5">
-        <span className="text-xs font-bold px-3.5 py-1 rounded-full bg-[var(--glass-bg)] border border-[var(--glass-border)] shadow-sm">
-          ✨ Friends Gathering • Local Wi-Fi &amp; Browser Play
-        </span>
-        <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight">Turn any room into game night.</h1>
-        <p className="text-sm sm:text-base text-[var(--text-muted)]">
+      <header className="text-center max-w-2xl mx-auto flex flex-col items-center gap-2.5 px-1">
+        <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.18] sm:leading-[1.14] pb-0.5 break-words">
+          Turn any room into game night.
+        </h1>
+        <p className="text-sm sm:text-base text-[var(--text-muted)] leading-relaxed">
           Five original party games built for couches, cafés, and loud living rooms. No logins, no downloads — drop one link and let the laughs begin.
         </p>
       </header>
@@ -153,13 +174,13 @@ export function HomeView({
                         {game.badge.split(" ")[0]}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="font-bold text-sm flex items-center gap-2">
-                          <span>{game.name}</span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+                        <div className="font-bold text-sm flex flex-wrap items-center gap-1.5 leading-snug">
+                          <span className="break-words">{game.name}</span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500 shrink-0">
                             {game.badgeCount}
                           </span>
                         </div>
-                        <div className="text-xs text-[var(--text-muted)] line-clamp-2">{game.tagline}</div>
+                        <div className="text-xs text-[var(--text-muted)] leading-snug break-words">{game.tagline}</div>
                       </div>
                     </button>
                   );
@@ -230,11 +251,7 @@ export function HomeView({
       </div>
 
       <footer className="flex flex-wrap justify-center gap-2 text-xs text-[var(--text-muted)] pt-2">
-        <span>📱 iOS &amp; Android Ready</span>
-        <span>•</span>
-        <span>📶 Local Wi-Fi &amp; Cloud</span>
-        <span>•</span>
-        <span>🔓 100% Free &amp; Open Source</span>
+        <span>Created with love for your specials ❤️</span>
       </footer>
     </main>
   );

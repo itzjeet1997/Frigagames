@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="theme-color" content="#f5f7ff" />
@@ -16,7 +16,17 @@
     <title>FrigaGames — Turn Any Room Into Game Night</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100dvh;display:grid;place-items:center;padding:24px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:linear-gradient(155deg,#f6f8ff 0%,#f1f5ff 48%,#fdf4fa 100%);color:#0b1120;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">
+          <div style="width:52px;height:52px;border-radius:16px;background:linear-gradient(135deg,#6366f1,#ec4899,#f59e0b);display:grid;place-items:center;box-shadow:0 14px 30px rgba(99,102,241,0.3);animation:frigaBootPulse 1.2s ease-in-out infinite alternate;">
+            <svg width="30" height="30" viewBox="0 0 64 64" fill="none"><path d="M21 45V21C21 18.79 22.79 17 25 17H41" stroke="#fff" stroke-width="6.5" stroke-linecap="round"/><path d="M21 31H35" stroke="#fff" stroke-width="6.5" stroke-linecap="round"/><circle cx="44" cy="40" r="5.5" fill="#fde047"/></svg>
+          </div>
+          <div style="font-weight:800;font-size:1.1rem;letter-spacing:-0.02em;">Loading FrigaGames...</div>
+        </div>
+      </div>
+      <style>@keyframes frigaBootPulse{0%{transform:scale(.94) rotate(-3deg)}100%{transform:scale(1.05) rotate(3deg)}}</style>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

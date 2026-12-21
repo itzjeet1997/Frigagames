@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f5f7ff" />
@@ -26,7 +26,13 @@
   <div id="watermark-layer" class="watermark-layer" aria-hidden="true"></div>
   <canvas id="confetti-canvas" class="confetti-canvas hidden" aria-hidden="true"></canvas>
 
-  <!-- Toast notifications & Reconnecting banner -->
+  <!-- Toast notifications, loading overlay & Reconnecting banner -->
+  <div id="loading-overlay" class="modal-backdrop hidden" role="status" aria-live="polite">
+    <div class="glass-card modal-card" style="max-width:300px;text-align:center;align-items:center;">
+      <div class="friga-loader-ring"></div>
+      <div id="loading-overlay-text" style="font-weight:700;font-size:0.95rem;">Loading game screen...</div>
+    </div>
+  </div>
   <div id="reconnect-banner" class="reconnect-banner hidden">⚡ Connection dropped — reconnecting to your gathering...</div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
@@ -36,13 +42,20 @@
       <div class="home-top-actions">
         <div id="home-logo-slot"></div>
         <div class="home-top-btns">
+          <button id="btn-qr-home" class="btn btn-icon btn-sm" title="Share QR Code" aria-label="Share QR Code">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.2"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1.2"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1.2"></rect>
+              <path d="M14 14h3v3h-3zM20 14v3M14 20h7M20 20v1"></path>
+            </svg>
+          </button>
           <button id="btn-sound-home" class="btn btn-icon btn-sm" title="Sound Settings">🔊</button>
           <button id="btn-theme-home" class="btn btn-glass btn-sm theme-toggle-btn" title="Switch Light / Dark Theme">🌙 Dark</button>
         </div>
       </div>
 
       <header class="brand-header">
-        <div class="brand-pill">✨ Friends Gathering • Local Wi-Fi &amp; Browser Play</div>
         <h1 class="brand-hook">Turn any room into game night.</h1>
         <p class="brand-subtitle">
           Five original party games built for couches, cafés, and loud living rooms. No logins, no downloads — drop one link and let the laughs begin.
@@ -139,11 +152,7 @@
       </div>
 
       <footer class="home-footer">
-        <span>📱 iOS &amp; Android Ready</span>
-        <span>•</span>
-        <span>📶 Local Wi-Fi &amp; Cloud</span>
-        <span>•</span>
-        <span>🔓 100% Free &amp; Open Source</span>
+        <span>Created with love for your specials ❤️</span>
       </footer>
     </div>
   </main>
@@ -174,10 +183,6 @@
             <span id="lobby-min-note" class="hint-sub">2+ to start</span>
           </div>
           <ul id="lobby-players-list" class="players-list"></ul>
-          <div id="bot-controls-row" class="bot-controls-row hidden">
-            <button id="btn-add-bot" class="btn btn-glass btn-xs" type="button">🤖 Add Practice Bot</button>
-            <button id="btn-clear-bots" class="btn btn-ghost btn-xs hidden" type="button">Clear Bots</button>
-          </div>
         </section>
 
         <section class="glass-card panel-lobby-chat">
@@ -384,12 +389,12 @@
   <div id="modal-invite" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="glass-card modal-card">
       <div class="modal-header">
-        <h2>Invite Friends</h2>
+        <h2 id="invite-modal-title">Invite Friends</h2>
         <button id="btn-close-invite" class="btn btn-icon btn-sm">✕</button>
       </div>
-      <p class="hint-sub">Friends on the same Wi-Fi (or cloud link) can scan this QR code with their phone camera:</p>
+      <p id="invite-modal-subtitle" class="hint-sub">Friends on the same Wi-Fi (or cloud link) can scan this QR code with their phone camera:</p>
       <div id="qr-container" class="qr-box"></div>
-      <div class="invite-code-big">Room Code: <strong id="modal-room-code">----</strong></div>
+      <div id="invite-code-row" class="invite-code-big">Room Code: <strong id="modal-room-code">----</strong></div>
       <div class="invite-url-box">
         <input id="invite-url-input" type="text" readonly />
       </div>

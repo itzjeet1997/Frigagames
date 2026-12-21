@@ -50,6 +50,7 @@ export default function App() {
   const [reactions, setReactions] = useState([]);
   const [podiumData, setPodiumData] = useState({ rankings: [], gallery: [], awards: [] });
   const [homeError, setHomeError] = useState("");
+  const [loadingMessage, setLoadingMessage] = useState("");
   const [reconnecting, setReconnecting] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -89,21 +90,88 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    let baseVw = window.innerWidth || 1024;
+    let baseVh = window.innerHeight || 768;
+    let blurTimer = null;
+
+    const isTextInput = (el) => {
+      if (!el || !el.tagName) return false;
+      const tag = el.tagName.toUpperCase();
+      if (tag === "TEXTAREA") return !el.readOnly && !el.disabled;
+      if (tag === "INPUT") {
+        const type = (el.type || "text").toLowerCase();
+        return !["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "hidden"].includes(type) && !el.readOnly && !el.disabled;
+      }
+      return false;
+    };
+
     const syncViewport = () => {
       const vw = window.innerWidth || 1024;
       const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight || 768;
       if (vh) document.documentElement.style.setProperty("--app-vh", `${Math.round(vh)}px`);
-      const minDim = Math.min(vw, vh);
-      const ratio = vw / Math.max(1, vh);
+
+      // Keep typography anchored to baseline screen dimensions so soft keyboards never shrink fonts
+      if (Math.abs(vw - baseVw) > 60 || vh > baseVh) {
+        baseVw = vw;
+        baseVh = Math.max(vh, window.innerHeight || vh);
+      }
+      const minDim = Math.min(baseVw, baseVh);
+      const ratio = baseVw / Math.max(1, baseVh);
       const basePx = Math.max(13.2, Math.min(17.5, 11.4 + minDim * 0.0042 + (ratio > 1.3 ? 0.6 : 0)));
       document.documentElement.style.setProperty("--fluid-font", `${basePx.toFixed(2)}px`);
+
+      // Keep iOS visual viewport pinned to top inside locked arena shells
+      if (document.documentElement.hasAttribute("data-kb") && document.querySelector(".arena-shell")) {
+        window.scrollTo(0, 0);
+      }
     };
+
+    const onFocusIn = (e) => {
+      const target = e.target;
+      if (!isTextInput(target)) return;
+      clearTimeout(blurTimer);
+      const kbKind = target.id === "arena-chat-input"
+        ? "chat"
+        : target.closest?.(".arena-shell")
+          ? "stage"
+          : "form";
+      document.documentElement.setAttribute("data-kb", kbKind);
+      syncViewport();
+      [140, 320].forEach((ms) => {
+        setTimeout(() => {
+          if (document.activeElement !== target) return;
+          if (kbKind !== "chat" && typeof target.scrollIntoView === "function") {
+            target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          }
+          if (kbKind === "chat" || kbKind === "stage") window.scrollTo(0, 0);
+        }, ms);
+      });
+    };
+
+    const onFocusOut = () => {
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (!isTextInput(document.activeElement)) {
+          document.documentElement.removeAttribute("data-kb");
+          syncViewport();
+        }
+      }, 90);
+    };
+
     syncViewport();
     window.addEventListener("resize", syncViewport);
     window.visualViewport?.addEventListener("resize", syncViewport);
+    window.visualViewport?.addEventListener("scroll", syncViewport);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
     return () => {
+      clearTimeout(blurTimer);
       window.removeEventListener("resize", syncViewport);
       window.visualViewport?.removeEventListener("resize", syncViewport);
+      window.visualViewport?.removeEventListener("scroll", syncViewport);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+      document.documentElement.removeAttribute("data-kb");
     };
   }, []);
 
@@ -130,6 +198,16 @@ export default function App() {
   // Initialize DrawingBoard whenever the Ink Rush canvas mounts
   const phase = roomState?.game?.phase || "lobby";
   const inArena = Boolean(roomState && phase !== "lobby" && phase !== "podium");
+
+  // Clear onscreen-keyboard attribute if an active input unmounts across phase/view transitions
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const el = document.activeElement;
+      const isEditable = el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "hidden"].includes((el.type || "text").toLowerCase())));
+      if (!isEditable) document.documentElement.removeAttribute("data-kb");
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [phase, inArena]);
   useEffect(() => {
     if (inArena && roomState?.gameId === "ink_rush" && canvasRef.current && !boardRef.current) {
       boardRef.current = new DrawingBoard(
@@ -194,12 +272,20 @@ export default function App() {
       manualLeaveRef.current = false;
 
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      setLoadingMessage(
+        reconnectRoom
+          ? `Reconnecting to room ${code}...`
+          : create
+            ? "Creating your game room..."
+            : `Joining room ${code}...`
+      );
       const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
       wsRef.current = ws;
       let ka = null;
 
       ws.addEventListener("open", () => {
         setReconnecting(false);
+        setLoadingMessage("Loading game screen...");
         const token = !create && !spectator && !audience && code ? localStorage.getItem(`friga_token_${code}`) || "" : "";
         sendWs({
           type: "join_room",
@@ -222,6 +308,7 @@ export default function App() {
 
         switch (msg.type) {
           case "join_error":
+            setLoadingMessage("");
             setHomeError(msg.message || "Could not join room.");
             manualLeaveRef.current = true;
             setRoomState(null);
@@ -245,6 +332,7 @@ export default function App() {
             break;
           }
           case "room_state": {
+            setLoadingMessage("");
             setRoomState(msg);
             const g = msg.game || {};
             if (g.phase === "lobby") {
@@ -374,6 +462,7 @@ export default function App() {
           case "kicked":
             manualLeaveRef.current = true;
             sessionRef.current.roomCode = "";
+            setLoadingMessage("");
             setRoomState(null);
             toast(msg.reason || "Removed from room.");
             break;
@@ -382,7 +471,11 @@ export default function App() {
 
       ws.addEventListener("close", () => {
         clearInterval(ka);
-        if (!manualLeaveRef.current && sessionRef.current.roomCode) {
+        if (manualLeaveRef.current) {
+          setLoadingMessage("");
+          return;
+        }
+        if (sessionRef.current.roomCode) {
           setReconnecting(true);
           clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = setTimeout(() => {
@@ -393,6 +486,8 @@ export default function App() {
               reconnectRoom: sessionRef.current.roomCode,
             });
           }, 1500);
+        } else {
+          setLoadingMessage("");
         }
       });
     },
@@ -409,9 +504,9 @@ export default function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shareUrl = useMemo(() => {
-    if (!roomState?.roomCode) return "";
     const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
     const base = isLocal && lanOrigin ? lanOrigin : window.location.origin;
+    if (!roomState?.roomCode) return base;
     return `${base}/?room=${encodeURIComponent(roomState.roomCode)}`;
   }, [roomState?.roomCode, lanOrigin]);
 
@@ -419,6 +514,7 @@ export default function App() {
     manualLeaveRef.current = true;
     lastTurnKeyRef.current = "";
     sessionRef.current = { roomCode: "", isSpectator: false, isAudience: false };
+    setLoadingMessage("");
     sendWs({ type: "leave_room" });
     try { wsRef.current?.close(); } catch (_) {}
     setRoomState(null);
@@ -444,6 +540,33 @@ export default function App() {
         dangerouslySetInnerHTML={{ __html: getWatermarkSvg(activeWmKey) }}
       />
       <canvas id="confetti-canvas" className="fixed inset-0 pointer-events-none z-50 hidden" aria-hidden="true" />
+
+      {loadingMessage && (
+        <div className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-md grid place-items-center p-4" role="status" aria-live="polite">
+          <div className="glass-card px-7 py-6 flex flex-col items-center gap-3.5 text-center max-w-xs w-full bg-[var(--glass-bg-elevated)]">
+            <div className="relative w-14 h-14 flex items-center justify-center">
+              <div className="friga-loader-ring" />
+              <div className="absolute inset-1.5 rounded-full bg-[var(--glass-bg-elevated)] grid place-items-center text-lg">
+                ✨
+              </div>
+            </div>
+            <div className="font-bold text-sm">{loadingMessage}</div>
+            {!roomState && (
+              <button
+                type="button"
+                className="btn-glass px-4 py-1.5 text-xs"
+                onClick={() => {
+                  manualLeaveRef.current = true;
+                  setLoadingMessage("");
+                  try { wsRef.current?.close(); } catch (_) {}
+                }}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {reconnecting && (
         <div className="fixed top-0 inset-x-0 z-50 text-center py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-rose-500 shadow-lg">
@@ -474,6 +597,10 @@ export default function App() {
           onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
           muted={audioPrefs.muted || audioPrefs.volume <= 0.01}
           onOpenSound={() => setSoundOpen(true)}
+          onOpenSiteQr={() => {
+            setInviteOpen(true);
+            sound.playModal();
+          }}
           onCreateRoom={() => connectAndJoin({ create: true })}
           onJoinRoom={({ audience }) => connectAndJoin({ create: false, audience })}
           albumItems={albumItems}
@@ -504,6 +631,10 @@ export default function App() {
             }
           }}
           onLeave={leaveRoom}
+          onStartGame={() => {
+            setLoadingMessage("Starting game...");
+            sendWs({ type: "start_game" });
+          }}
           sendWs={sendWs}
           onUpdateSettings={(patch) => sendWs({ type: "update_settings", ...roomState.settings, ...patch })}
         />
@@ -512,7 +643,10 @@ export default function App() {
           roomState={roomState}
           podiumData={podiumData}
           isHost={isHost}
-          onPlayAgain={() => sendWs({ type: "play_again" })}
+          onPlayAgain={() => {
+            setLoadingMessage("Returning to lobby...");
+            sendWs({ type: "play_again" });
+          }}
           onLeave={leaveRoom}
           onToast={toast}
         />

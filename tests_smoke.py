@@ -169,13 +169,6 @@ async def run_tests() -> None:
     st_tv = await tv.recv_state(lambda m: m["isSpectator"] is True)
     assert len(st_tv["players"]) == 2
 
-    # Test Practice Bot add/remove in lobby
-    await c1.send_json({"type": "add_bot"})
-    st_bot = await c1.recv_state(lambda m: len(m["players"]) == 3)
-    assert any(p.get("isBot") for p in st_bot["players"])
-    await c1.send_json({"type": "remove_bots"})
-    await c1.recv_state(lambda m: len(m["players"]) == 2)
-
     # Host locking & transfer tests:
     # 1) Brief disconnect of host does NOT transfer host to Bob + notifies room
     await c1.close()

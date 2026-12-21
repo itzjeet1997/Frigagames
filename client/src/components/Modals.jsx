@@ -5,15 +5,16 @@ import { AppleSwitch, SegmentedControl } from "./GlassControls";
 
 export function InviteModal({ open, onClose, roomCode, shareUrl, onToast }) {
   const [copied, setCopied] = useState(false);
-  if (!open || !roomCode) return null;
+  if (!open || !shareUrl) return null;
 
+  const isRoomMode = Boolean(roomCode);
   const isLoopback = shareUrl.includes("127.0.0.1") || shareUrl.includes("localhost");
 
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
-      onToast("Share link copied!");
+      onToast(isRoomMode ? "Share link copied!" : "Website link copied!");
       setTimeout(() => setCopied(false), 1600);
     } catch (_) {
       onToast("Copy failed — select link manually");
@@ -30,27 +31,31 @@ export function InviteModal({ open, onClose, roomCode, shareUrl, onToast }) {
       aria-modal="true"
     >
       <div className="glass-card w-full max-w-md p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)]">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-bold">Invite Friends</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xl font-bold">{isRoomMode ? "Invite Friends" : "Share FrigaGames"}</h2>
           <button type="button" className="btn-glass w-8 h-8 rounded-full" onClick={onClose}>
             ✕
           </button>
         </div>
-        <p className="text-xs text-[var(--text-muted)]">
-          Friends on the same Wi-Fi (or cloud link) can scan this QR code with their phone camera:
+        <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+          {isRoomMode
+            ? "Friends on the same Wi-Fi (or cloud link) can scan this QR code with their phone camera:"
+            : "Have friends scan this QR code with their phone camera to jump straight to FrigaGames:"}
         </p>
         <div
           className="self-center p-3 bg-white rounded-3xl shadow-md"
           dangerouslySetInnerHTML={{ __html: generateQrSvg(shareUrl, 200) }}
         />
-        <div className="text-center text-base">
-          Room Code: <strong className="text-indigo-500 tracking-widest">{roomCode}</strong>
-        </div>
+        {isRoomMode && (
+          <div className="text-center text-base">
+            Room Code: <strong className="text-indigo-500 tracking-widest">{roomCode}</strong>
+          </div>
+        )}
         <input className="friga-input text-xs text-center" type="text" readOnly value={shareUrl} />
-        <p className="text-xs text-[var(--text-muted)]">
+        <p className="text-xs text-[var(--text-muted)] leading-relaxed">
           {isLoopback
             ? "⚠️ This link uses localhost/127.0.0.1. Run python3 server.py in Terminal for a Wi-Fi IP phones can reach."
-            : "📶 Wi-Fi link ready — friends scan or open the link to jump straight in!"}
+            : "📶 Link ready — friends scan or open the link to jump straight in!"}
         </p>
         <div className="flex gap-2">
           <button type="button" className="btn-primary flex-1 py-2.5 text-sm" onClick={copyLink}>
@@ -63,8 +68,8 @@ export function InviteModal({ open, onClose, roomCode, shareUrl, onToast }) {
               onClick={() =>
                 navigator
                   .share({
-                    title: "Join my FrigaGames room!",
-                    text: `Jump into room ${roomCode} on FrigaGames:`,
+                    title: isRoomMode ? "Join my FrigaGames room!" : "Play FrigaGames!",
+                    text: isRoomMode ? `Jump into room ${roomCode} on FrigaGames:` : "Let's play FrigaGames together:",
                     url: shareUrl,
                   })
                   .catch(() => {})
@@ -74,13 +79,15 @@ export function InviteModal({ open, onClose, roomCode, shareUrl, onToast }) {
             </button>
           )}
         </div>
-        <button
-          type="button"
-          className="btn-glass py-2.5 text-xs w-full"
-          onClick={() => window.open(`${shareUrl}&mode=tv`, "_blank", "noopener")}
-        >
-          📺 Open TV / Big-Screen Display
-        </button>
+        {isRoomMode && (
+          <button
+            type="button"
+            className="btn-glass py-2.5 text-xs w-full"
+            onClick={() => window.open(`${shareUrl}&mode=tv`, "_blank", "noopener")}
+          >
+            📺 Open TV / Big-Screen Display
+          </button>
+        )}
       </div>
     </div>
   );

@@ -52,8 +52,8 @@ export function AppleSwitch({ label, description, icon, checked, onChange, disab
           </span>
         )}
         <div className="min-w-0">
-          <div className="text-xs sm:text-sm font-bold truncate">{label}</div>
-          {description && <div className="text-[11px] text-[var(--text-muted)] truncate">{description}</div>}
+          <div className="text-xs sm:text-sm font-bold leading-[1.3] break-words">{label}</div>
+          {description && <div className="text-[11px] text-[var(--text-muted)] leading-[1.3] break-words">{description}</div>}
         </div>
       </div>
       <span

@@ -230,8 +230,12 @@ h1, h2, h3, h4, .friga-wordmark {
 }
 .wm-svg { width: 100%; height: 100%; }
 
-/* FrigaGames Unified Logo */
+/* FrigaGames Unified Logo (extra vertical paint buffer avoids clipping descenders like g/p/q) */
 .friga-wordmark {
+  display: inline-block;
+  line-height: 1.24;
+  padding: 0.08em 0.07em 0.16em;
+  margin: -0.08em -0.07em -0.16em;
   background: linear-gradient(135deg, #4f46e5 0%, #db2777 58%, #f59e0b 100%);
   -webkit-background-clip: text;
   background-clip: text;
@@ -241,6 +245,26 @@ h1, h2, h3, h4, .friga-wordmark {
   background: linear-gradient(135deg, #ffffff 8%, #a5b4fc 56%, #f472b6 100%);
   -webkit-background-clip: text;
   background-clip: text;
+}
+
+/* Preserve descenders (g, p, q, y, j) inside single-line truncated labels */
+.truncate {
+  line-height: 1.35;
+  padding-block: 0.1em;
+  margin-block: -0.1em;
+}
+
+/* Game Screen Loading Spinner */
+@keyframes frigaOrbit {
+  to { transform: rotate(360deg); }
+}
+.friga-loader-ring {
+  width: 58px;
+  height: 58px;
+  border-radius: 9999px;
+  padding: 4px;
+  background: conic-gradient(from 0deg, #6366f1, #ec4899, #f59e0b, transparent 78%);
+  animation: frigaOrbit 0.9s linear infinite;
 }
 
 /* Animated Critter SVG keyframes */
@@ -302,5 +326,59 @@ h1, h2, h3, h4, .friga-wordmark {
   .arena-grid {
     grid-template-columns: 1fr 1.25fr;
     grid-template-rows: minmax(0, 1.35fr) minmax(155px, 0.85fr);
+  }
+}
+
+/* Onscreen Virtual Keyboard Accommodation (Phones & Tablets) */
+@media (max-width: 1024px), (max-height: 620px) {
+  html[data-kb="chat"] .arena-hud,
+  html[data-kb="stage"] .arena-hud {
+    margin-top: 4px;
+    padding: 5px 8px;
+  }
+  html[data-kb="chat"] .kb-hide,
+  html[data-kb="stage"] .kb-hide,
+  html[data-kb="chat"] .arena-mod-strip,
+  html[data-kb="stage"] .arena-mod-strip,
+  html[data-kb="chat"] .arena-quick-bar,
+  html[data-kb="stage"] .arena-quick-bar,
+  html[data-kb="chat"] .arena-reaction-bar,
+  html[data-kb="stage"] .arena-reaction-bar {
+    display: none !important;
+  }
+
+  /* Typing in guess/chat box: keep canvas large & clear above keyboard */
+  html[data-kb="chat"] .arena-grid {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: minmax(0, 1fr) auto !important;
+    padding: 4px 8px calc(6px + env(safe-area-inset-bottom));
+    gap: 5px;
+  }
+  html[data-kb="chat"] .arena-chat-panel {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  html[data-kb="chat"] .arena-chat-log {
+    max-height: 36px;
+  }
+  html[data-kb="chat"] .ink-canvas-frame {
+    max-height: max(120px, calc(var(--app-vh, 100dvh) - 148px)) !important;
+    width: min(100%, calc(max(120px, var(--app-vh, 100dvh) - 148px) * 1.5)) !important;
+  }
+
+  /* Typing inside stage inputs (That's Odd, House of Decoy, Blind Matrix, Relay Caption) */
+  html[data-kb="stage"] .arena-grid {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+    padding: 4px 8px calc(6px + env(safe-area-inset-bottom));
+  }
+  html[data-kb="stage"] .arena-chat-panel {
+    display: none !important;
+  }
+}
+
+@media (max-width: 1024px) and (max-height: 450px) {
+  html[data-kb="chat"] .arena-chat-log {
+    display: none !important;
   }
 }

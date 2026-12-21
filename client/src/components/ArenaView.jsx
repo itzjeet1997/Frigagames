@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { GAME_META, getActiveModifiersList, QUICK_PHRASES } from "../lib/gameMeta";
 import { sound } from "../lib/sound";
 import { BlitzQuizStage } from "./BlitzQuizStage";
-import { CritterAvatar } from "./CritterAvatar";
+import { CritterAvatar, FrigaLogo } from "./CritterAvatar";
 import { HiddenMoleStage } from "./HiddenMoleStage";
 import { InkRushStage } from "./InkRushStage";
 import { SignalGridStage } from "./SignalGridStage";
@@ -122,7 +122,7 @@ export function ArenaView({
         <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
           {isDrawer ? "DRAW THIS WORD" : you?.guessed ? "YOU GUESSED IT!" : `GUESS (${g.wordLength || 0} LETTERS)`}
         </div>
-        <div className={`font-display font-bold tracking-widest text-sm sm:text-base ${revealed ? "text-emerald-500" : ""}`}>
+        <div className={`font-display font-bold tracking-widest text-sm sm:text-base leading-[1.3] break-words max-w-full ${revealed ? "text-emerald-500" : ""}`}>
           {display}
         </div>
       </>
@@ -131,19 +131,20 @@ export function ArenaView({
 
   return (
     <section className={`arena-shell relative z-10 ${kbOpen ? "kb-open" : ""}`}>
-      <header className="glass-bar mx-2 sm:mx-3 mt-1.5 rounded-2xl px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 shrink-0">
+      <header className="arena-hud glass-bar mx-2 sm:mx-3 mt-1.5 rounded-2xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+          <FrigaLogo compact hideWordmarkMobile onClick={onLeave} />
           <button type="button" className="btn-glass px-2 py-1 text-xs lg:hidden" onClick={() => setMobilePlayersOpen((o) => !o)}>
             👥 {players.length}
           </button>
-          <span className="hidden sm:inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-[var(--surface-subtle)]">
+          <span className="hidden md:inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-[var(--surface-subtle)]">
             {meta.badge}
           </span>
           <span className="px-2 py-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold">
             {gid === "signal_grid" ? (g.coopMode ? "CO-OP" : "5×5") : `R${g.currentRound || 1}/${g.totalRounds || 1}`}
           </span>
           <span
-            className={`px-2.5 py-1 rounded-lg text-xs font-extrabold tabular-nums border ${
+            className={`px-2 py-1 rounded-lg text-xs font-extrabold tabular-nums border ${
               roomState.paused
                 ? "bg-amber-500/20 border-amber-500/50 text-amber-600"
                 : (g.timeLeft ?? 99) <= 10 && (g.timeLeft ?? 0) > 0
@@ -159,9 +160,11 @@ export function ArenaView({
           </span>
         </div>
 
-        <div className="flex-1 min-w-0 text-center flex flex-col items-center">{renderHudCenter()}</div>
+        <div className="order-last w-full pt-1 border-t border-[var(--glass-border)] sm:order-none sm:w-auto sm:flex-1 sm:pt-0 sm:border-t-0 min-w-0 text-center flex flex-col items-center">
+          {renderHudCenter()}
+        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {showHostClock && (
             <>
               <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "toggle_pause" })}>
@@ -177,13 +180,13 @@ export function ArenaView({
               {isHost || g.drawerId === roomState.youId ? "⏭️ Skip" : `⏭️ (${g.skipVotes || 0}/${g.skipNeeded || 2})`}
             </button>
           )}
-          <button type="button" className="btn-glass px-2 py-1 text-xs hidden sm:inline-flex" onClick={onOpenInvite}>
+          <button type="button" className="btn-glass px-2 py-1 text-xs hidden sm:inline-flex kb-hide" onClick={onOpenInvite}>
             📲
           </button>
-          <button type="button" className="btn-glass w-8 h-8 text-xs" onClick={onToggleTheme}>
+          <button type="button" className="btn-glass w-8 h-8 text-xs kb-hide" onClick={onToggleTheme}>
             {theme === "dark" ? "☀️" : "🌙"}
           </button>
-          <button type="button" className="btn-glass w-8 h-8 text-xs" onClick={onOpenSound} title="Sound Settings">
+          <button type="button" className="btn-glass w-8 h-8 text-xs kb-hide" onClick={onOpenSound} title="Sound Settings">
             {muted ? "🔇" : "🔊"}
           </button>
           <button type="button" className="btn-glass px-2 sm:px-2.5 h-8 text-xs text-rose-500" onClick={onLeave} title="Leave Room">
@@ -200,7 +203,7 @@ export function ArenaView({
       )}
 
       {!kbOpen && modifiers.length > 0 && (
-        <div className="mx-3 mt-1 flex flex-wrap justify-center gap-1.5 shrink-0">
+        <div className="arena-mod-strip mx-3 mt-1 flex flex-wrap justify-center gap-1.5 shrink-0">
           {modifiers.map((m) => (
             <span key={m} className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
               {m}
@@ -273,8 +276,8 @@ export function ArenaView({
           {gid === "blitz_quiz" && <BlitzQuizStage roomState={roomState} sendWs={sendWs} />}
         </div>
 
-        <aside className="glass-card p-2.5 sm:p-3 flex flex-col gap-1.5 min-h-0">
-          <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 text-xs pr-1">
+        <aside className="arena-chat-panel glass-card p-2.5 sm:p-3 flex flex-col gap-1.5 min-h-0">
+          <div className="arena-chat-log flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 text-xs pr-1">
             {chatLog.map((m, idx) => (
               <div
                 key={idx}
@@ -306,7 +309,7 @@ export function ArenaView({
           )}
 
           {!kbOpen && !roomState.isSpectator && (
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+            <div className="arena-quick-bar flex gap-1.5 overflow-x-auto pb-0.5 shrink-0">
               {QUICK_PHRASES.map((phrase) => (
                 <button
                   key={phrase}
@@ -334,6 +337,7 @@ export function ArenaView({
               }}
             >
               <input
+                id="arena-chat-input"
                 ref={chatInpRef}
                 className="friga-input py-2 text-xs sm:text-sm min-w-0 flex-1"
                 maxLength={120}

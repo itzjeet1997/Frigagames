@@ -17,9 +17,6 @@ VOTE_SECONDS = 35
 MOLE_GUESS_SECONDS = 15
 ROUND_END_SECONDS = 8
 
-BOT_CITIZEN_CLUES = ["classic", "favorite", "weekend", "familiar", "iconic", "chill"]
-BOT_MOLE_CLUES = ["interesting", "depends", "vibes", "classic", "maybe", "usual"]
-
 
 class HiddenMoleGame(GamePlugin):
     """Secret Word vs Undercover Mole social deduction game."""
@@ -55,7 +52,6 @@ class HiddenMoleGame(GamePlugin):
         self.mole_points: Dict[str, int] = {}
 
         self._tick_task: Optional[asyncio.Task] = None
-        self._bot_task: Optional[asyncio.Task] = None
 
     def _clue_time(self) -> int:
         return max(15, min(60, int(self.room.settings.get("mole_clue_time", 25))))
@@ -63,17 +59,7 @@ class HiddenMoleGame(GamePlugin):
     def _discussion_time(self) -> int:
         return max(0, min(60, int(self.room.settings.get("mole_discussion_time", 20))))
 
-    async def _cancel_bot_task(self) -> None:
-        if self._bot_task and not self._bot_task.done():
-            self._bot_task.cancel()
-            try:
-                await self._bot_task
-            except asyncio.CancelledError:
-                pass
-        self._bot_task = None
-
     async def cleanup(self) -> None:
-        await self._cancel_bot_task()
         if self._tick_task and not self._tick_task.done():
             self._tick_task.cancel()
             try:
@@ -87,7 +73,7 @@ class HiddenMoleGame(GamePlugin):
         if len(self.room.connected_players()) < 3:
             await self.room.broadcast({
                 "type": "system_notice",
-                "message": "House of Decoy needs at least 3 players (or add Practice Bots)!",
+                "message": "House of Decoy needs at least 3 players!",
                 "tone": "warn",
             })
             return
@@ -123,7 +109,6 @@ class HiddenMoleGame(GamePlugin):
         await self.room.broadcast_state()
 
     async def _start_next_round(self) -> None:
-        await self._cancel_bot_task()
         if self.current_round >= self.total_rounds:
             await self._finish_match()
             return
@@ -177,56 +162,7 @@ class HiddenMoleGame(GamePlugin):
         self.phase_end_ts = time.monotonic() + ROLE_REVEAL_SECONDS
         await self.room.broadcast_state()
 
-        if any(p.is_bot for p in connected):
-            self._bot_task = asyncio.create_task(self._bots_ready())
-
-    async def _bots_ready(self) -> None:
-        try:
-            await asyncio.sleep(1.2)
-            for p in list(self.room.connected_players()):
-                if p.is_bot and self.phase == "role_reveal":
-                    await self.handle_message(p, "mole_ready", {})
-        except asyncio.CancelledError:
-            return
-
-    async def _bot_drop_clue(self, bot: "Player") -> None:
-        try:
-            await asyncio.sleep(random.uniform(1.4, 2.4))
-            if self.phase != "clue_turn" or self.active_speaker_id != bot.id:
-                return
-            clue = random.choice(BOT_MOLE_CLUES if bot.id in self.mole_ids else BOT_CITIZEN_CLUES)
-            await self.handle_message(bot, "mole_submit_clue", {"clue": clue})
-        except asyncio.CancelledError:
-            return
-
-    async def _bots_cast_votes(self) -> None:
-        try:
-            for p in list(self.room.connected_players()):
-                if p.is_bot and self.phase == "mole_vote":
-                    await asyncio.sleep(random.uniform(1.0, 2.0))
-                    if self.phase != "mole_vote":
-                        return
-                    targets = [c.id for c in self.room.connected_players() if c.id != p.id]
-                    if targets:
-                        await self.handle_message(p, "mole_cast_vote", {"targetId": random.choice(targets)})
-        except asyncio.CancelledError:
-            return
-
-    async def _bot_final_guess(self, bot: "Player") -> None:
-        try:
-            await asyncio.sleep(1.8)
-            if self.phase == "mole_guess" and self.caught_mole_id == bot.id:
-                same_cat = [d["word"] for d in HIDDEN_MOLE_DECK if d["category"] == self.category]
-                for pair in HIDDEN_MOLE_PAIRS:
-                    if pair["category"] == self.category:
-                        same_cat.extend([pair["a"], pair["b"]])
-                guess = random.choice(same_cat) if same_cat else "coffee"
-                await self.handle_message(bot, "mole_final_guess", {"guess": guess})
-        except asyncio.CancelledError:
-            return
-
     async def _advance_clue_turn(self) -> None:
-        await self._cancel_bot_task()
         while self.turn_order:
             next_id = self.turn_order.pop(0)
             p = self.room.players.get(next_id)
@@ -235,8 +171,6 @@ class HiddenMoleGame(GamePlugin):
                 self.phase = "clue_turn"
                 self.phase_end_ts = time.monotonic() + self._clue_time()
                 await self.room.broadcast_state()
-                if p.is_bot:
-                    self._bot_task = asyncio.create_task(self._bot_drop_clue(p))
                 return
 
         self.active_speaker_id = None
@@ -253,11 +187,8 @@ class HiddenMoleGame(GamePlugin):
         self.phase = "mole_vote"
         self.phase_end_ts = time.monotonic() + VOTE_SECONDS
         await self.room.broadcast_state()
-        if any(p.is_bot for p in self.room.connected_players()):
-            self._bot_task = asyncio.create_task(self._bots_cast_votes())
 
     async def _tally_votes(self) -> None:
-        await self._cancel_bot_task()
         tally: Dict[str, int] = {}
         for target_id in self.votes.values():
             tally[target_id] = tally.get(target_id, 0) + 1
@@ -279,9 +210,6 @@ class HiddenMoleGame(GamePlugin):
                     p.score += 200
                     self.detective_hits[p.id] = self.detective_hits.get(p.id, 0) + 1
             await self.room.broadcast_state()
-            caught = self.room.players.get(suspected_id)
-            if caught and caught.is_bot:
-                self._bot_task = asyncio.create_task(self._bot_final_guess(caught))
             return
 
         for mid in self.mole_ids:
@@ -304,7 +232,6 @@ class HiddenMoleGame(GamePlugin):
         await self._enter_round_end()
 
     async def _enter_round_end(self) -> None:
-        await self._cancel_bot_task()
         self.phase = "round_end"
         self.phase_end_ts = time.monotonic() + ROUND_END_SECONDS
         await self.room.broadcast_state()
@@ -412,8 +339,8 @@ class HiddenMoleGame(GamePlugin):
                 await self._start_mole_vote()
                 return
             self.discussion_ready.add(player.id)
-            humans = [p for p in self.room.connected_players() if not p.is_bot]
-            if len(self.discussion_ready) >= max(1, math.ceil(len(humans) / 2)):
+            players = self.room.connected_players()
+            if len(self.discussion_ready) >= max(1, math.ceil(len(players) / 2)):
                 await self._start_mole_vote()
             else:
                 await self.room.broadcast_state()
