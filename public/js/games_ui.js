@@ -187,13 +187,23 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
   }
 
   if (gid === "hidden_mole") {
+    const activeCount = Math.max(
+      3,
+      (state.players || []).filter((p) => p.connected && !p.isAudience).length
+    );
+    const maxBad = Math.max(1, Math.floor((activeCount - 1) / 2));
+    const autoImp = Math.floor((maxBad + 1) / 2);
+    const autoWhite = maxBad - autoImp;
+    const autoCiv = activeCount - maxBad;
+
+    const autoBanner = el(
+      "div",
+      "rule-box-simple",
+      `Auto Role Split (${activeCount} players): ${autoCiv} Civilians • ${autoImp} Imposter${autoImp > 1 ? "s" : ""} • ${autoWhite} White${autoWhite === 1 ? "" : "s"}`
+    );
+    container.appendChild(autoBanner);
+
     const gridOpts = el("div", "settings-compact-grid");
-    gridOpts.appendChild(
-      makeSelectRow("Imposters", [1, 2, 3], s.mole_imposters ?? 1, (v) => `${v} Imposter${v > 1 ? "s" : ""}`, isHost, (v) => sendSettingsUpdate({ mole_imposters: v }))
-    );
-    gridOpts.appendChild(
-      makeSelectRow("Whites (No Word)", [0, 1, 2], s.mole_whites ?? 1, (v) => `${v} White${v === 1 ? "" : "s"}`, isHost, (v) => sendSettingsUpdate({ mole_whites: v }))
-    );
     gridOpts.appendChild(
       makeSelectRow("Rounds", [1, 3, 5], s.mole_rounds, (v) => `${v} rounds`, isHost, (v) => sendSettingsUpdate({ mole_rounds: v }))
     );

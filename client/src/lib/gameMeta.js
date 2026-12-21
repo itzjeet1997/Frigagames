@@ -73,10 +73,7 @@ export function getActiveModifiersList(gameId, settings = {}) {
     if (settings.ink_vanishing) mods.push("👻 Vanishing Ink");
     if (settings.ink_panic) mods.push("⏱️ Panic 20s");
   } else if (gameId === "hidden_mole") {
-    const imp = Number(settings.mole_imposters ?? 1);
-    const wht = Number(settings.mole_whites ?? 1);
-    if (imp > 0) mods.push(`🕵️ ${imp} Imposter${imp > 1 ? "s" : ""}`);
-    if (wht > 0) mods.push(`⬜ ${wht} White${wht > 1 ? "s" : ""}`);
+    mods.push("⚖️ Auto Roles (Civ > Imp >= White)");
     if (Number(settings.mole_discussion_time || 0) > 0) {
       mods.push(`🗣️ ${settings.mole_discussion_time}s Debate`);
     }

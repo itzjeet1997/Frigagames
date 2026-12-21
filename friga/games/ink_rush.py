@@ -3,6 +3,7 @@
 import asyncio
 import math
 import random
+import re
 import time
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
@@ -23,6 +24,65 @@ RELAY_DRAW_DURATION = 28
 RELAY_GUESS_DURATION = 20
 MAX_ACTIONS_PER_TURN = 4000
 ALLOWED_REACTIONS = {"🔥", "😂", "👏", "❤️", "🤯", "❓"}
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _sanitize_color(raw: Any, default: str = "#111827") -> str:
+    val = str(raw or "").strip()
+    return val if HEX_COLOR_RE.match(val) else default
+
+
+def _sanitize_actions(raw_actions: Any, max_actions: int = 250) -> List[Dict[str, Any]]:
+    """Validate client canvas actions to prevent oversized payloads or malformed strokes."""
+    if not isinstance(raw_actions, list):
+        return []
+    clean: List[Dict[str, Any]] = []
+    for item in raw_actions[:max_actions]:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        if kind == "fill":
+            try:
+                x = max(0, min(CANVAS_WIDTH - 1, int(item.get("x", 0))))
+                y = max(0, min(CANVAS_HEIGHT - 1, int(item.get("y", 0))))
+            except (TypeError, ValueError):
+                continue
+            clean.append({
+                "kind": "fill",
+                "strokeId": str(item.get("strokeId", ""))[:40],
+                "x": x,
+                "y": y,
+                "color": _sanitize_color(item.get("color")),
+            })
+        elif kind == "stroke":
+            tool = "eraser" if item.get("tool") == "eraser" else "pen"
+            try:
+                size = max(2, min(48, int(item.get("size", 6))))
+            except (TypeError, ValueError):
+                size = 6
+            pts_raw = item.get("points", [])
+            if not isinstance(pts_raw, list):
+                continue
+            pts: List[List[float]] = []
+            for pt in pts_raw[:120]:
+                if isinstance(pt, (list, tuple)) and len(pt) == 2:
+                    try:
+                        px = round(max(0.0, min(float(CANVAS_WIDTH), float(pt[0]))), 1)
+                        py = round(max(0.0, min(float(CANVAS_HEIGHT), float(pt[1]))), 1)
+                    except (TypeError, ValueError):
+                        continue
+                    pts.append([px, py])
+            if not pts:
+                continue
+            clean.append({
+                "kind": "stroke",
+                "strokeId": str(item.get("strokeId", ""))[:40],
+                "tool": tool,
+                "color": "#ffffff" if tool == "eraser" else _sanitize_color(item.get("color")),
+                "size": size,
+                "points": pts,
+            })
+    return clean
 
 
 def levenshtein(a: str, b: str) -> int:
@@ -579,22 +639,21 @@ class InkRushGame(GamePlugin):
             return
 
         if msg_type == "knockoff_submit" and self.phase == "knockoff_draw" and not player.is_audience:
-            actions = payload.get("actions", [])
-            if isinstance(actions, list):
-                self.knockoff_submissions[player.id] = actions[:400]
-                player.guessed = True
-                if all(p.id in self.knockoff_submissions for p in self.room.connected_players()):
-                    await self._start_knockoff_vote()
-                else:
-                    await self.room.broadcast_state()
+            clean_actions = _sanitize_actions(payload.get("actions", []), max_actions=300)
+            self.knockoff_submissions[player.id] = clean_actions
+            player.guessed = True
+            if all(p.id in self.knockoff_submissions for p in self.room.connected_players()):
+                await self._start_knockoff_vote()
+            else:
+                await self.room.broadcast_state()
             return
 
         if msg_type == "knockoff_vote" and self.phase == "knockoff_vote":
             tid = str(payload.get("targetId", ""))
             if tid in self.knockoff_submissions and tid != player.id:
                 self.knockoff_votes[player.id] = tid
-                voters = self.room.connected_players() + self.room.audience_players()
-                if all(p.id in self.knockoff_votes for p in voters):
+                voters = self.room.connected_players()
+                if voters and all(p.id in self.knockoff_votes for p in voters):
                     await self._end_knockoff_round()
                 else:
                     await self.room.broadcast_state()
@@ -659,6 +718,33 @@ class InkRushGame(GamePlugin):
                         await self._end_turn("vote_skipped")
             return
 
+        if msg_type == "host_next_phase" and player.is_host:
+            if self.mode == "knockoff":
+                if self.phase == "knockoff_draw":
+                    await self._start_knockoff_vote()
+                elif self.phase == "knockoff_vote":
+                    await self._end_knockoff_round()
+                elif self.phase == "turn_end":
+                    await self._advance_knockoff_or_finish()
+            elif self.mode == "relay":
+                if self.phase in ("relay_draw", "relay_guess"):
+                    await self._commit_relay_step("")
+                elif self.phase == "relay_reveal":
+                    if self.current_round >= self.total_rounds:
+                        await self._finish_match()
+                    else:
+                        self.current_round += 1
+                        await self._start_relay_round()
+            else:
+                if self.phase == "choosing":
+                    fallback = random.choice(self.word_choices) if self.word_choices else "pizza"
+                    await self._begin_drawing(fallback)
+                elif self.phase == "drawing":
+                    await self._end_turn("host_next")
+                elif self.phase == "turn_end":
+                    await self._start_next_turn()
+            return
+
         if msg_type == "play_again":
             if player.is_host and self.phase == "podium":
                 await self.reset_to_lobby()
@@ -693,7 +779,7 @@ class InkRushGame(GamePlugin):
         if msg_type == "draw_fill":
             x = max(0, min(CANVAS_WIDTH - 1, int(payload.get("x", 0))))
             y = max(0, min(CANVAS_HEIGHT - 1, int(payload.get("y", 0))))
-            color = str(payload.get("color", "#111827"))[:16]
+            color = _sanitize_color(payload.get("color"))
             stroke_id = str(payload.get("strokeId", ""))[:40]
             action = {"kind": "fill", "strokeId": stroke_id, "x": x, "y": y, "color": color}
             self.canvas_actions.append(action)
@@ -704,7 +790,7 @@ class InkRushGame(GamePlugin):
         if msg_type == "draw_stroke":
             stroke_id = str(payload.get("strokeId", ""))[:40]
             tool = "eraser" if payload.get("tool") == "eraser" else "pen"
-            color = "#ffffff" if tool == "eraser" else str(payload.get("color", "#111827"))[:16]
+            color = "#ffffff" if tool == "eraser" else _sanitize_color(payload.get("color"))
             size = max(2, min(48, int(payload.get("size", 6))))
             raw_points = payload.get("points", [])
             if not isinstance(raw_points, list) or not raw_points:
@@ -907,8 +993,7 @@ class InkRushGame(GamePlugin):
             if all(p.id in self.knockoff_submissions for p in connected):
                 await self._start_knockoff_vote()
         elif self.phase == "knockoff_vote":
-            voters = connected + self.room.audience_players()
-            if voters and all(p.id in self.knockoff_votes for p in voters):
+            if connected and all(p.id in self.knockoff_votes for p in connected):
                 await self._end_knockoff_round()
         elif self.phase in ("relay_draw", "relay_guess") and player.id == self.relay_active_id:
             await self._commit_relay_step("")

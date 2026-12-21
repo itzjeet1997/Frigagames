@@ -23,6 +23,16 @@ def _clean_pts(val: float) -> Any:
     return int(r) if r.is_integer() else r
 
 
+def compute_mole_role_counts(total_players: int) -> tuple[int, int, int]:
+    """Return (civilians, imposters, whites) preserving Civilians > Imposter >= White."""
+    n = max(3, int(total_players))
+    max_bad = max(1, (n - 1) // 2)
+    imp_n = (max_bad + 1) // 2
+    white_n = max_bad - imp_n
+    civ_n = n - max_bad
+    return civ_n, imp_n, white_n
+
+
 class HiddenMoleGame(GamePlugin):
     """Civilians vs Imposters (similar word) vs Whites (no word) deduction game."""
 
@@ -131,19 +141,7 @@ class HiddenMoleGame(GamePlugin):
         await self.room.broadcast_state()
 
     def _assign_roles(self, connected: List["Player"]) -> None:
-        n = len(connected)
-        # Strict rule: (Imposters + Whites) < Civilians  => max_bad <= (n - 1) // 2
-        max_bad = max(1, (n - 1) // 2)
-        desired_imp = max(0, int(self.room.settings.get("mole_imposters", 1)))
-        desired_white = max(0, int(self.room.settings.get("mole_whites", 1)))
-
-        if desired_imp == 0 and desired_white == 0:
-            desired_imp = 1
-
-        imp_n = min(desired_imp, max_bad)
-        white_n = min(desired_white, max(0, max_bad - imp_n))
-        if imp_n + white_n == 0:
-            imp_n = 1
+        _, imp_n, white_n = compute_mole_role_counts(len(connected))
 
         pool = list(connected)
         random.shuffle(pool)
@@ -489,6 +487,32 @@ class HiddenMoleGame(GamePlugin):
                 )
             return
 
+        if msg_type == "host_next_phase" and player.is_host:
+            if self.phase == "role_reveal":
+                await self._start_clue_cycle()
+            elif self.phase == "clue_turn":
+                if self.active_speaker_id:
+                    sp = self.room.players.get(self.active_speaker_id)
+                    self.clues.append({
+                        "playerId": self.active_speaker_id,
+                        "name": sp.name if sp else "Player",
+                        "avatar": sp.avatar if sp else "fox",
+                        "clue": "(passed)",
+                    })
+                await self._advance_clue_turn()
+            elif self.phase == "discussion":
+                await self._start_mole_vote()
+            elif self.phase == "mole_vote":
+                await self._tally_votes()
+            elif self.phase == "mole_guess":
+                caught = self.room.players.get(self.caught_white_id or "")
+                cname = caught.name if caught else "White"
+                self.white_guess_result = {"success": False, "guess": ""}
+                await self._check_win_or_continue(f"⬜ {cname} (White) moved on without guessing!")
+            elif self.phase == "round_end":
+                await self._start_next_round()
+            return
+
         if msg_type == "guess_chat":
             words = (self.secret_word, self.decoy_word) if self.phase not in ("round_end", "podium") else ()
             await self.emit_chat(player, payload.get("text", ""), secret_words=words)
@@ -507,6 +531,13 @@ class HiddenMoleGame(GamePlugin):
                 await self.reset_to_lobby()
                 return
             self.eliminated_ids.add(player.id)
+            if self.phase == "role_reveal":
+                alive = self._alive_players()
+                if alive and all(p.id in self.ready_players for p in alive):
+                    await self._start_clue_cycle()
+                else:
+                    await self.room.broadcast_state()
+                return
             if self.phase == "mole_guess" and player.id == self.caught_white_id:
                 await self._check_win_or_continue(f"⬜ {player.name} (White) left.")
                 return

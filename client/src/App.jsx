@@ -255,8 +255,12 @@ export default function App() {
   const connectAndJoin = useCallback(
     ({ create, spectator = false, audience = false, reconnectRoom = "" }) => {
       setHomeError("");
-      const cleanName = name.trim() || "Player";
-      localStorage.setItem("friga_name", cleanName);
+      const cleanName = name.trim();
+      if (cleanName) {
+        localStorage.setItem("friga_name", cleanName);
+      } else {
+        localStorage.removeItem("friga_name");
+      }
       localStorage.setItem("friga_avatar", selectedAvatar);
 
       const code = (reconnectRoom || roomCodeInput).trim().toUpperCase();

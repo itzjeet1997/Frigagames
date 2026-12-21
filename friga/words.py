@@ -1,6 +1,6 @@
 """Original curated word packs & prompts for all four Friga Games."""
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 # ---------------- INK RUSH (Drawing & Guessing) ----------------
 WORD_PACKS: Dict[str, Dict[str, object]] = {
@@ -1650,30 +1650,40 @@ def filter_family_text(text: str, enabled: bool) -> str:
     return re.sub(r"\b[a-zA-Z]+\b", _sub, text)
 
 
+_PACK_CATALOG_CACHE: Optional[List[Dict[str, object]]] = None
+_THATS_ODD_CATEGORIES_CACHE: Optional[List[Dict[str, object]]] = None
+
+
 def get_pack_catalog() -> List[Dict[str, object]]:
-    """Return metadata for Ink Rush word pack selection."""
-    return [
-        {
-            "id": pack_id,
-            "label": str(info["label"]),
-            "emoji": str(info["emoji"]),
-            "count": len(info["words"]),
-        }
-        for pack_id, info in WORD_PACKS.items()
-    ]
+    """Return cached metadata for Sketch Roulette word pack selection."""
+    global _PACK_CATALOG_CACHE
+    if _PACK_CATALOG_CACHE is None:
+        _PACK_CATALOG_CACHE = [
+            {
+                "id": pack_id,
+                "label": str(info["label"]),
+                "emoji": str(info["emoji"]),
+                "count": len(info["words"]),
+            }
+            for pack_id, info in WORD_PACKS.items()
+        ]
+    return _PACK_CATALOG_CACHE
 
 
 def get_thats_odd_categories() -> List[Dict[str, object]]:
-    """Return metadata for the 5 That's Odd categories."""
-    return [
-        {
-            "id": cid,
-            "label": str(info["label"]),
-            "emoji": str(info["emoji"]),
-            "count": len(info["prompts"]),
-        }
-        for cid, info in THATS_ODD_CATEGORIES.items()
-    ]
+    """Return cached metadata for the 5 That's Odd categories."""
+    global _THATS_ODD_CATEGORIES_CACHE
+    if _THATS_ODD_CATEGORIES_CACHE is None:
+        _THATS_ODD_CATEGORIES_CACHE = [
+            {
+                "id": cid,
+                "label": str(info["label"]),
+                "emoji": str(info["emoji"]),
+                "count": len(info["prompts"]),
+            }
+            for cid, info in THATS_ODD_CATEGORIES.items()
+        ]
+    return _THATS_ODD_CATEGORIES_CACHE
 
 
 def collect_words(pack_ids: List[str]) -> List[str]:

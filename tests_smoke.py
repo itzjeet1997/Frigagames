@@ -545,11 +545,87 @@ async def run_tests() -> None:
     leave_notice = await c1.recv_until("system_notice", predicate=lambda m: "left the room" in m.get("message", ""))
     assert "left the room" in leave_notice["message"]
 
+    # 8. Test Blank Unique Names, Auto Role Split (Civ > Imp >= White), host_next_phase & Security
+    from friga.games.hidden_mole import compute_mole_role_counts
+    from friga.room_manager import CREATIVE_NAMES
+    assert len(CREATIVE_NAMES) == 25
+    for count in range(3, 16):
+        c_cnt, i_cnt, w_cnt = compute_mole_role_counts(count)
+        assert c_cnt + i_cnt + w_cnt == count
+        assert c_cnt > i_cnt >= w_cnt
+        assert (i_cnt + w_cnt) < c_cnt
+
+    # Blank names get unique one-word names from the 25 creative names list
+    b_clients = []
+    b_code = ""
+    for idx in range(6):
+        cli = await MiniWsClient.connect()
+        await cli.send_json({
+            "type": "join_room",
+            "create": idx == 0,
+            "roomCode": b_code,
+            "name": "   ",
+            "avatar": "fox",
+            "gameId": "blitz_quiz",
+        })
+        sj = await cli.recv_until("session_joined")
+        if idx == 0:
+            b_code = sj["roomCode"]
+        b_clients.append((cli, sj["playerId"], sj["playerToken"]))
+    st_blank = await b_clients[0][0].recv_state(lambda m: len(m["players"]) == 6)
+    assigned_names = [p["name"] for p in st_blank["players"]]
+    assert len(set(assigned_names)) == 6, f"Expected 6 unique creative names, got {assigned_names}"
+    assert all(nm in CREATIVE_NAMES for nm in assigned_names), f"Unexpected name: {assigned_names}"
+
+    # Host "Next" button advances Blitz Gambit cleanly through phases
+    await b_clients[0][0].send_json({"type": "update_settings", "blitz_rounds": 2})
+    await b_clients[0][0].send_json({"type": "start_game"})
+    await b_clients[0][0].recv_state(lambda m: m["game"]["phase"] == "question")
+    await b_clients[0][0].send_json({"type": "host_next_phase"})
+    await b_clients[0][0].recv_state(lambda m: m["game"]["phase"] == "reveal")
+    await b_clients[0][0].send_json({"type": "host_next_phase"})
+    await b_clients[0][0].recv_state(lambda m: m["game"]["phase"] == "question" and m["game"]["currentRound"] == 2)
+
+    # Knock-off stroke sanitization rejects invalid colors & keeps valid bounds
+    ink_test = await MiniWsClient.connect()
+    await ink_test.send_json({"type": "join_room", "create": True, "name": "Host", "avatar": "owl", "gameId": "ink_rush"})
+    j_it = await ink_test.recv_until("session_joined")
+    ink_t2 = await MiniWsClient.connect()
+    await ink_t2.send_json({"type": "join_room", "create": False, "roomCode": j_it["roomCode"], "name": "", "avatar": "cat"})
+    await ink_t2.recv_until("session_joined")
+    await ink_test.send_json({"type": "update_settings", "ink_mode": "knockoff", "rounds": 1})
+    await ink_test.send_json({"type": "start_game"})
+    await ink_test.recv_state(lambda m: m["game"]["phase"] == "knockoff_draw")
+    dirty = [{"kind": "stroke", "color": "javascript:alert(1)", "size": 999, "points": [[-50, 9999], [120, 240]]}, {"kind": "xss"}]
+    await ink_test.send_json({"type": "knockoff_submit", "actions": dirty})
+    await ink_test.send_json({"type": "host_next_phase"})
+    st_san = await ink_t2.recv_state(lambda m: m["game"]["phase"] == "knockoff_vote")
+    card_acts = st_san["game"]["knockoffCards"][0]["actions"]
+    assert len(card_acts) == 1
+    assert card_acts[0]["color"] == "#111827"
+    assert card_acts[0]["size"] == 48
+    assert card_acts[0]["points"][0] == [0.0, 600.0]
+
+    # Verify HTTP security headers are attached
+    (h_reader, h_writer), h_task = await make_connected_pair()
+    h_writer.write(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    await h_writer.drain()
+    h_resp = await h_reader.read(4096)
+    h_writer.close()
+    await h_task
+    assert b"X-Content-Type-Options: nosniff" in h_resp
+    assert b"X-Frame-Options: SAMEORIGIN" in h_resp
+
+    for cli, _, _ in b_clients:
+        await cli.close()
+    await ink_test.close()
+    await ink_t2.close()
+
     for cli in (c1, c2):
         await cli.close()
     for r in list(room_manager.rooms.values()):
         await r.cleanup()
-    print("ALL 5 FRIGAGAMES + 25 UPGRADES + IP AUDIT SMOKE TESTS PASSED!")
+    print("ALL 5 FRIGAGAMES + 25 UPGRADES + SECURITY & ROLE AUDIT SMOKE TESTS PASSED!")
 
 
 if __name__ == "__main__":

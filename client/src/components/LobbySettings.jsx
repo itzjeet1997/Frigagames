@@ -186,26 +186,32 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
   }
 
   if (gid === "hidden_mole") {
+    const activeCount = Math.max(
+      3,
+      (roomState.players || []).filter((p) => p.connected && !p.isAudience).length
+    );
+    const maxBad = Math.max(1, Math.floor((activeCount - 1) / 2));
+    const autoImp = Math.floor((maxBad + 1) / 2);
+    const autoWhite = maxBad - autoImp;
+    const autoCiv = activeCount - maxBad;
+
     return (
       <div className="flex flex-col gap-3">
-        <div className="rounded-2xl p-3 bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs text-[var(--text-muted)] leading-relaxed">
-          <strong className="text-[var(--text-main)]">Classic Bank (1,000 Word Pairs):</strong> Civilians share the secret word, Imposters get a similar word, and Whites get no word! Imposters + Whites stay fewer than Civilians.
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <SegmentedControl
-            label="Imposters"
-            value={s.mole_imposters ?? 1}
-            disabled={!isHost}
-            options={[1, 2, 3]}
-            onChange={(v) => onUpdateSettings({ mole_imposters: Number(v) })}
-          />
-          <SegmentedControl
-            label="Whites (No Word)"
-            value={s.mole_whites ?? 1}
-            disabled={!isHost}
-            options={[0, 1, 2]}
-            onChange={(v) => onUpdateSettings({ mole_whites: Number(v) })}
-          />
+        <div className="rounded-2xl p-3.5 bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs text-[var(--text-muted)] leading-relaxed flex flex-col gap-2">
+          <div>
+            <strong className="text-[var(--text-main)]">Classic Bank (1,000 Word Pairs):</strong> Roles scale automatically with room size (<strong className="text-[var(--text-main)]">Civilians &gt; Imposter &ge; White</strong>).
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+              🕵️ {autoCiv} Civilians
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 font-bold">
+              🎭 {autoImp} Imposter{autoImp > 1 ? "s" : ""}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-slate-500/15 text-[var(--text-main)] font-bold">
+              ⬜ {autoWhite} White{autoWhite === 1 ? "" : "s"}
+            </span>
+          </div>
         </div>
         <SegmentedControl
           label="Rounds"

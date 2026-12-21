@@ -411,6 +411,14 @@ class SignalGridGame(GamePlugin):
             await self.room.broadcast_state()
             return
 
+        if msg_type == "host_next_phase" and player.is_host and self.phase == "playing":
+            self._switch_turn()
+            if self.coop_mode and self.coop_turns_left <= 0:
+                await self._finish_with_winner(None, "⌛ Out of turns in Co-op Squad mode!")
+                return
+            await self.room.broadcast_state()
+            return
+
         if msg_type == "guess_chat":
             await self.emit_chat(player, payload.get("text", ""))
             return

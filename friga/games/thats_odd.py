@@ -346,6 +346,15 @@ class ThatsOddGame(GamePlugin):
                 await self.room.broadcast_state()
             return
 
+        if msg_type == "host_next_phase" and player.is_host:
+            if self.phase == "answering":
+                await self._begin_voting()
+            elif self.phase == "voting":
+                await self._reveal_round()
+            elif self.phase == "reveal":
+                await self._start_next_round()
+            return
+
         if msg_type == "guess_chat":
             await self.emit_chat(player, payload.get("text", ""))
             return

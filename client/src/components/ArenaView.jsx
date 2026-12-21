@@ -180,7 +180,17 @@ export function ArenaView({
           )}
           {gid === "ink_rush" && (g.phase === "drawing" || g.phase === "choosing") && !roomState.isSpectator && (
             <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "skip_turn" })}>
-              {isHost || g.drawerId === roomState.youId ? "⏭️ Skip" : `⏭️ (${g.skipVotes || 0}/${g.skipNeeded || 2})`}
+              {isHost || g.drawerId === roomState.youId ? "⏩ Skip" : `⏩ (${g.skipVotes || 0}/${g.skipNeeded || 2})`}
+            </button>
+          )}
+          {isHost && g.phase !== "lobby" && g.phase !== "podium" && (
+            <button
+              type="button"
+              className="btn-glass px-2.5 py-1 text-xs font-bold text-indigo-600 dark:text-indigo-300"
+              onClick={() => sendWs({ type: "host_next_phase" })}
+              title="Move to next question, turn, or result"
+            >
+              ⏭️ Next
             </button>
           )}
           <button type="button" className="btn-glass px-2 py-1 text-xs hidden sm:inline-flex kb-hide" onClick={onOpenInvite}>

@@ -21,6 +21,7 @@ PUBLIC_DIR = (BASE_DIR / "public").resolve()
 CLIENT_DIST_DIR = (BASE_DIR / "client" / "dist").resolve()
 
 room_manager = RoomManager()
+_STATIC_CACHE: Dict[Path, Tuple[int, bytes, str]] = {}
 
 
 def detect_lan_ip() -> str:
@@ -79,6 +80,9 @@ async def send_http_response(
         "Content-Length": str(len(body)),
         "Connection": "close",
         "Cache-Control": "no-cache, must-revalidate",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -300,8 +304,24 @@ async def handle_connection(
     content_type = mime or "application/octet-stream"
     if content_type.startswith("text/") or content_type == "application/javascript":
         content_type += "; charset=utf-8"
-    data = candidate.read_bytes()
-    await send_http_response(writer, "200 OK", content_type, b"" if method == "HEAD" else data)
+
+    mtime_ns = candidate.stat().st_mtime_ns
+    cached = _STATIC_CACHE.get(candidate)
+    if cached and cached[0] == mtime_ns:
+        data, content_type = cached[1], cached[2]
+    else:
+        data = await asyncio.to_thread(candidate.read_bytes)
+        if len(_STATIC_CACHE) > 256:
+            _STATIC_CACHE.clear()
+        _STATIC_CACHE[candidate] = (mtime_ns, data, content_type)
+
+    is_immutable_asset = "/assets/" in f"/{rel_path}" and candidate.name != "index.html"
+    cache_hdr = (
+        {"Cache-Control": "public, max-age=86400, immutable"}
+        if is_immutable_asset
+        else {"Cache-Control": "no-cache, must-revalidate"}
+    )
+    await send_http_response(writer, "200 OK", content_type, b"" if method == "HEAD" else data, extra_headers=cache_hdr)
 
 
 async def main() -> None:

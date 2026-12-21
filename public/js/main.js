@@ -457,8 +457,12 @@ function connectAndJoin({ create, spectator = false, audience = false, reconnect
   const errEl = $("home-error");
   errEl.classList.add("hidden");
 
-  const name = $("input-name").value.trim() || "Player";
-  localStorage.setItem("friga_name", name);
+  const name = $("input-name").value.trim();
+  if (name) {
+    localStorage.setItem("friga_name", name);
+  } else {
+    localStorage.removeItem("friga_name");
+  }
   localStorage.setItem("friga_avatar", state.selectedAvatar);
 
   const code = (reconnectRoom || $("input-room-code").value).trim().toUpperCase();
@@ -893,6 +897,7 @@ function renderArena() {
 
   const pauseBtn = $("btn-pause-toggle");
   const extendBtn = $("btn-extend-clock");
+  const nextPhaseBtn = $("btn-next-phase");
   const showHostClock = Boolean(you && you.isHost && g.phase !== "lobby" && g.phase !== "podium");
   if (pauseBtn) {
     pauseBtn.classList.toggle("hidden", !showHostClock);
@@ -900,6 +905,9 @@ function renderArena() {
   }
   if (extendBtn) {
     extendBtn.classList.toggle("hidden", !showHostClock);
+  }
+  if (nextPhaseBtn) {
+    nextPhaseBtn.classList.toggle("hidden", !showHostClock);
   }
 
   renderTimer();
@@ -1706,6 +1714,10 @@ function initControls() {
   const extendBtn = $("btn-extend-clock");
   if (extendBtn) {
     extendBtn.addEventListener("click", () => sendWs({ type: "extend_timer" }));
+  }
+  const nextPhaseBtn = $("btn-next-phase");
+  if (nextPhaseBtn) {
+    nextPhaseBtn.addEventListener("click", () => sendWs({ type: "host_next_phase" }));
   }
 
   $("btn-start-game").addEventListener("click", () => {

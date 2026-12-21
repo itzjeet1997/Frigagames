@@ -22,6 +22,33 @@ COLOR_CHOICES = [
     "#f43f5e", "#ec4899", "#a855f7", "#6366f1",
     "#3b82f6", "#06b6d4", "#10b981", "#f59e0b",
 ]
+CREATIVE_NAMES = [
+    "PotatoKing",
+    "NoobMaster",
+    "ChickenNugget",
+    "SleepyPanda",
+    "WiFiThief",
+    "LadooLegend",
+    "BrainLag",
+    "NoodleNinja",
+    "BiryaniBandit",
+    "ConfusedUncle",
+    "DramaLlama",
+    "PaniPuriBoss",
+    "KeyboardMonkey",
+    "LazyBuffalo",
+    "GobarGenius",
+    "PookieMonster",
+    "MangoCriminal",
+    "SamosaSamurai",
+    "WalkingDisaster",
+    "QuantumChai",
+    "InvisibleDonkey",
+    "AngryCoconut",
+    "CertifiedNoob",
+    "ProfessionalLoser",
+    "ExpiredMagician",
+]
 DRAWER_GRACE_SECONDS = 6.0
 HOST_RECONNECT_SECONDS = 60.0
 PLAYER_RETAIN_SECONDS = 120.0
@@ -93,12 +120,10 @@ class Room:
             "odd_rounds": 5,
             "odd_answer_time": 40,
             "odd_categories": ["everyday", "food_cravings", "travel_places", "pop_media", "wild_hypotheticals"],
-            # House of Decoy (Classic Bank only)
+            # House of Decoy (Classic Bank only; roles scale automatically from player count)
             "mole_rounds": 3,
             "mole_clue_time": 25,
             "mole_discussion_time": 20,
-            "mole_imposters": 1,
-            "mole_whites": 1,
             # Blind Matrix
             "grid_turn_time": 0,
             # Blitz Gambit
@@ -170,6 +195,8 @@ class Room:
 
     async def broadcast_state(self) -> None:
         players_payload = [p.to_public() for p in self.players.values()]
+        pack_catalog = get_pack_catalog()
+        odd_categories = get_thats_odd_categories()
         host_grace_left = (
             max(0, int(math.ceil(self.host_disconnect_deadline - time.monotonic())))
             if self.host_disconnect_deadline is not None
@@ -190,8 +217,8 @@ class Room:
                     "players": players_payload,
                     "spectatorCount": len(self.spectators),
                     "settings": self.settings,
-                    "packCatalog": get_pack_catalog(),
-                    "oddCategories": get_thats_odd_categories(),
+                    "packCatalog": pack_catalog,
+                    "oddCategories": odd_categories,
                     "game": self.game.get_public_state(p),
                 }
                 tasks.append(p.ws.send_json(payload))
@@ -212,8 +239,8 @@ class Room:
                         "players": players_payload,
                         "spectatorCount": len(self.spectators),
                         "settings": self.settings,
-                        "packCatalog": get_pack_catalog(),
-                        "oddCategories": get_thats_odd_categories(),
+                        "packCatalog": pack_catalog,
+                        "oddCategories": odd_categories,
                         "game": tv_game,
                     }))
         if tasks:
@@ -257,6 +284,21 @@ class Room:
             self.empty_since = time.monotonic()
         await self.broadcast_state()
 
+    def _pick_unique_name(self, exclude_id: Optional[str] = None) -> str:
+        """Pick an unused random creative one-word name for blank player joins."""
+        used = {
+            p.name.strip().lower()
+            for pid, p in self.players.items()
+            if pid != exclude_id and p.name
+        }
+        available = [n for n in CREATIVE_NAMES if n.lower() not in used]
+        if available:
+            return random.choice(available)
+        idx = len(self.players) + 1
+        while f"player{idx}" in used:
+            idx += 1
+        return f"Player{idx}"
+
     async def join_player(
         self,
         ws: WebSocketConnection,
@@ -266,11 +308,12 @@ class Room:
         audience: bool = False,
     ) -> Player:
         self.empty_since = None
-        clean_name = " ".join(name.strip().split())[:18] or f"Guest{random.randint(10, 99)}"
+        raw_clean = " ".join(name.strip().split())[:18]
         clean_avatar = avatar if avatar in AVATAR_CHOICES else random.choice(AVATAR_CHOICES)
 
         existing = self.find_by_token(token)
         if existing:
+            clean_name = raw_clean or existing.name or self._pick_unique_name(exclude_id=existing.id)
             task = self._grace_tasks.pop(existing.id, None)
             if task and not task.done():
                 task.cancel()
@@ -306,6 +349,7 @@ class Room:
             await self.broadcast_state()
             return existing
 
+        clean_name = raw_clean or self._pick_unique_name()
         player_id = f"p_{secrets.token_hex(4)}"
         player_token = secrets.token_urlsafe(16)
         is_first = (not audience) and (not any(p.is_host and not p.is_audience for p in self.players.values()))
@@ -474,10 +518,6 @@ class Room:
             mole_rounds = max(1, min(8, int(payload.get("mole_rounds", self.settings["mole_rounds"]))))
             mole_clue_time = max(15, min(60, int(payload.get("mole_clue_time", self.settings["mole_clue_time"]))))
             mole_disc_time = max(0, min(60, int(payload.get("mole_discussion_time", self.settings["mole_discussion_time"]))))
-            mole_imposters = max(0, min(3, int(payload.get("mole_imposters", self.settings["mole_imposters"]))))
-            mole_whites = max(0, min(2, int(payload.get("mole_whites", self.settings["mole_whites"]))))
-            if mole_imposters == 0 and mole_whites == 0:
-                mole_imposters = 1
             grid_turn_time = max(0, min(120, int(payload.get("grid_turn_time", self.settings["grid_turn_time"]))))
             ink_mode = str(payload.get("ink_mode", self.settings["ink_mode"]))
             if ink_mode not in ("classic", "knockoff", "relay"):
@@ -501,8 +541,6 @@ class Room:
                 "mole_rounds": mole_rounds,
                 "mole_clue_time": mole_clue_time,
                 "mole_discussion_time": mole_disc_time,
-                "mole_imposters": mole_imposters,
-                "mole_whites": mole_whites,
                 "grid_turn_time": grid_turn_time,
                 "blitz_rounds": blitz_rounds,
                 "blitz_time": blitz_time,

@@ -197,6 +197,13 @@ class BlitzQuizGame(GamePlugin):
                 await self.room.broadcast_state()
             return
 
+        if msg_type == "host_next_phase" and player.is_host:
+            if self.phase == "question":
+                await self._reveal_question()
+            elif self.phase == "reveal":
+                await self._next_question()
+            return
+
         if msg_type == "guess_chat":
             await self.emit_chat(player, payload.get("text", ""))
             return

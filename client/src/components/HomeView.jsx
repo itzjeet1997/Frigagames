@@ -82,7 +82,7 @@ export function HomeView({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         <section className="glass-card p-5 flex flex-col gap-4">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">1. Choose Your Critter</div>
+          <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">1. Choose Your Mascot</div>
           <div className="flex items-center gap-4">
             <CritterAvatar avatar={selectedAvatar} animClass="is-active" className="w-20 h-20 rounded-3xl p-2 shadow-sm" />
             <div className="flex-1 flex flex-col gap-1.5">
