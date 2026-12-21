@@ -4,7 +4,7 @@ import { HomeView } from "./components/HomeView";
 import { LobbyView } from "./components/LobbyView";
 import { InviteModal, SoundModal, HostRoomPromptModal } from "./components/Modals";
 import { PodiumView } from "./components/PodiumView";
-import { AVATAR_IDS } from "./lib/avatars";
+import { AVATAR_IDS, pickRandomAvatar } from "./lib/avatars";
 import { CANVAS_H, CANVAS_W, DrawingBoard, renderActionsToCanvas } from "./lib/canvas";
 import { launchConfetti } from "./lib/confetti";
 import { sound } from "./lib/sound";
@@ -59,10 +59,27 @@ function loadAlbum() {
 
 export default function App() {
   const [name, setName] = useState(() => localStorage.getItem("friga_name") || "");
+  const [avatarLocked, setAvatarLocked] = useState(() => {
+    const saved = localStorage.getItem("friga_avatar");
+    return localStorage.getItem("friga_avatar_locked") === "1" && AVATAR_IDS.includes(saved);
+  });
   const [selectedAvatar, setSelectedAvatar] = useState(() => {
     const saved = localStorage.getItem("friga_avatar");
-    return AVATAR_IDS.includes(saved) ? saved : "fox";
+    if (localStorage.getItem("friga_avatar_locked") === "1" && AVATAR_IDS.includes(saved)) {
+      return saved;
+    }
+    return pickRandomAvatar();
   });
+  const handleSelectAvatar = (avId, lock = true) => {
+    setSelectedAvatar(avId);
+    setAvatarLocked(Boolean(lock));
+    if (lock) {
+      localStorage.setItem("friga_avatar", avId);
+      localStorage.setItem("friga_avatar_locked", "1");
+    } else {
+      localStorage.removeItem("friga_avatar_locked");
+    }
+  };
   const [selectedHomeGame, setSelectedHomeGame] = useState("ink_rush");
   const [roomCodeInput, setRoomCodeInput] = useState(() => {
     const p = new URLSearchParams(window.location.search);
@@ -344,7 +361,9 @@ export default function App() {
       } else {
         localStorage.removeItem("friga_name");
       }
-      localStorage.setItem("friga_avatar", selectedAvatar);
+      if (avatarLocked) {
+        localStorage.setItem("friga_avatar", selectedAvatar);
+      }
 
       const code = (reconnectRoom || roomCodeInput).trim().toUpperCase();
       if (!create && code.length < 3) {
@@ -384,6 +403,7 @@ export default function App() {
           roomCode: code,
           name: cleanName,
           avatar: selectedAvatar,
+          autoAvatar: !avatarLocked,
           token,
           gameId: selectedHomeGame || "ink_rush",
         });
@@ -635,7 +655,7 @@ export default function App() {
         }
       });
     },
-    [name, selectedAvatar, roomCodeInput, selectedHomeGame, sendWs, saveToAlbum, toast]
+    [name, selectedAvatar, avatarLocked, roomCodeInput, selectedHomeGame, sendWs, saveToAlbum, toast]
   );
 
   // Auto-join TV or Audience if URL parameters exist on first load
@@ -884,7 +904,7 @@ export default function App() {
           name={name}
           setName={setName}
           selectedAvatar={selectedAvatar}
-          setSelectedAvatar={setSelectedAvatar}
+          setSelectedAvatar={handleSelectAvatar}
           selectedGame={selectedHomeGame}
           onSelectGame={setSelectedHomeGame}
           roomCodeInput={roomCodeInput}

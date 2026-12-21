@@ -1,4 +1,4 @@
-import { AVATAR_IDS, AVATAR_META, renderAvatarSvg, renderFrigaLogo } from "./avatars.js";
+import { AVATAR_IDS, AVATAR_META, pickRandomAvatar, renderAvatarSvg, renderFrigaLogo } from "./avatars.js";
 import { animateActionsToCanvas, DrawingBoard, exportCanvasReel, PALETTE_COLORS, renderActionsToCanvas } from "./canvas.js";
 import { launchConfetti } from "./confetti.js";
 import {
@@ -183,7 +183,7 @@ const state = {
   closeGuessTimer: null,
   selectedAvatar: AVATAR_IDS.includes(localStorage.getItem("friga_avatar"))
     ? localStorage.getItem("friga_avatar")
-    : "fox",
+    : pickRandomAvatar(),
   theme: localStorage.getItem("friga_theme") || "light",
 };
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AVATAR_IDS, AVATAR_META } from "../lib/avatars";
+import { AVATAR_IDS, AVATAR_META, pickRandomAvatar } from "../lib/avatars";
 import { GAME_LIST } from "../lib/gameMeta";
 import { sound } from "../lib/sound";
 import { CritterAvatar, FrigaLogo } from "./CritterAvatar";
@@ -86,9 +86,8 @@ export function HomeView({
               type="button"
               className="btn-glass px-2.5 py-1 text-[11px]"
               onClick={() => {
-                const others = AVATAR_IDS.filter((id) => id !== selectedAvatar);
-                const pick = others[Math.floor(Math.random() * others.length)] || AVATAR_IDS[0];
-                setSelectedAvatar(pick);
+                const pick = pickRandomAvatar(selectedAvatar);
+                setSelectedAvatar(pick, true);
                 sound.playSelect();
               }}
               title="Randomize Mascot"
@@ -113,7 +112,11 @@ export function HomeView({
                 id="input-name"
                 className="friga-input"
                 maxLength={18}
-                placeholder="Blank = fun random name!"
+                placeholder={
+                  name.trim()
+                    ? "Your party nickname"
+                    : `Blank = ${AVATAR_META[selectedAvatar]?.pairedName || "fun random name!"}`
+                }
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
@@ -131,21 +134,28 @@ export function HomeView({
             open={avatarsOpen}
             onToggle={(e) => setAvatarsOpen(e.currentTarget.open)}
           >
-            <summary className="cursor-pointer px-3.5 py-2 text-xs font-bold flex justify-between items-center">
-              <span>Change Mascot ({AVATAR_META[selectedAvatar]?.label || selectedAvatar})</span>
-              <span className="text-xs text-[var(--text-muted)]">▾</span>
+            <summary className="cursor-pointer px-3.5 py-2 text-xs font-bold flex justify-between items-center gap-2">
+              <span className="truncate">
+                Change Mascot · {AVATAR_META[selectedAvatar]?.label || selectedAvatar}
+                {AVATAR_META[selectedAvatar]?.vibe ? ` (${AVATAR_META[selectedAvatar].vibe})` : ""}
+              </span>
+              <span className="text-xs text-[var(--text-muted)] shrink-0">▾</span>
             </summary>
-            <div className="px-3 pb-3 grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-4 gap-2">
+            <div className="px-3 pb-3 grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-5 gap-2 max-h-64 overflow-y-auto pr-1">
               {AVATAR_IDS.map((avId) => (
                 <button
                   key={avId}
                   type="button"
-                  title={AVATAR_META[avId]?.label || avId}
+                  title={
+                    AVATAR_META[avId]?.vibe
+                      ? `${AVATAR_META[avId].label} — ${AVATAR_META[avId].vibe}`
+                      : AVATAR_META[avId]?.label || avId
+                  }
                   onClick={() => {
-                    setSelectedAvatar(avId);
+                    setSelectedAvatar(avId, true);
                     sound.playSelect();
                   }}
-                  className={`rounded-2xl p-1.5 transition border ${
+                  className={`rounded-2xl p-1 transition border ${
                     selectedAvatar === avId
                       ? "border-[var(--accent-1)] ring-2 ring-[var(--accent-soft)] bg-[var(--accent-soft)] scale-105"
                       : "border-transparent hover:bg-[var(--surface-hover)]"

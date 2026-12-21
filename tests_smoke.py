@@ -1158,6 +1158,42 @@ async def run_tests() -> None:
     await co1.close()
     await co2.close()
 
+    # 12. Persona-aligned mascot & creative name pairing
+    from friga.room_manager import AVATAR_CHOICES, CREATIVE_NAMES, NAME_TO_AVATAR
+    avatars_js = Path(__file__).with_name("client") / "src" / "lib" / "avatars.js"
+    js_src = avatars_js.read_text(encoding="utf-8")
+    for name_i, av_i in zip(CREATIVE_NAMES, AVATAR_CHOICES):
+        assert f'"{av_i}"' in js_src and f"{av_i}:" in js_src, f"Missing JS mascot for {name_i} ({av_i})"
+
+    pa1 = await MiniWsClient.connect()
+    await pa1.send_json({"type": "join_room", "create": True, "name": "", "avatar": "samosa_samurai", "autoAvatar": False, "gameId": "ink_rush"})
+    jpa1 = await pa1.recv_until("session_joined")
+    pa_room = room_manager.get_room(jpa1["roomCode"])
+    assert pa_room.players[jpa1["playerId"]].name == "SamosaSamurai"
+    assert pa_room.players[jpa1["playerId"]].avatar == "samosa_samurai"
+
+    pa2 = await MiniWsClient.connect()
+    await pa2.send_json({"type": "join_room", "create": False, "roomCode": jpa1["roomCode"], "name": "", "avatar": "samosa_samurai", "autoAvatar": True})
+    jpa2 = await pa2.recv_until("session_joined")
+    p2_obj = pa_room.players[jpa2["playerId"]]
+    assert p2_obj.name != "SamosaSamurai" and p2_obj.avatar != "samosa_samurai"
+    assert NAME_TO_AVATAR.get(p2_obj.name.lower()) == p2_obj.avatar
+
+    pa3 = await MiniWsClient.connect()
+    await pa3.send_json({"type": "join_room", "create": False, "roomCode": jpa1["roomCode"], "name": "", "avatar": "samosa_samurai", "autoAvatar": False})
+    jpa3 = await pa3.recv_until("session_joined")
+    p3_obj = pa_room.players[jpa3["playerId"]]
+    assert p3_obj.name not in ("SamosaSamurai", p2_obj.name) and p3_obj.avatar == "samosa_samurai"
+
+    pa4 = await MiniWsClient.connect()
+    await pa4.send_json({"type": "join_room", "create": False, "roomCode": jpa1["roomCode"], "name": "QuantumChai", "avatar": "potato_king", "autoAvatar": True})
+    jpa4 = await pa4.recv_until("session_joined")
+    assert pa_room.players[jpa4["playerId"]].name == "QuantumChai"
+    assert pa_room.players[jpa4["playerId"]].avatar == "quantum_chai"
+
+    for cli in (pa1, pa2, pa3, pa4):
+        await cli.close()
+
     for cli, _, _ in b_clients:
         await cli.close()
     await ink_test.close()

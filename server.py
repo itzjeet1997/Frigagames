@@ -199,7 +199,8 @@ async def handle_ws_session(ws: WebSocketConnection) -> None:
                 audience = _bool_strict(msg.get("audience"), False)
                 code = _str_or_empty(msg.get("roomCode", "")).strip().upper()[:12]
                 name = _str_or_empty(msg.get("name", ""))[:32]
-                avatar = _str_or_empty(msg.get("avatar", "fox"))[:24]
+                avatar = _str_or_empty(msg.get("avatar", "auto"))[:24]
+                auto_avatar = _bool_strict(msg.get("autoAvatar"), False)
                 token = _str_or_empty(msg.get("token", ""))[:128]
                 game_id = _str_or_empty(msg.get("gameId", "ink_rush"))[:32]
 
@@ -235,7 +236,10 @@ async def handle_ws_session(ws: WebSocketConnection) -> None:
                 if spectator:
                     spec_id = await room.join_spectator(ws)
                 else:
-                    player = await room.join_player(ws=ws, name=name, avatar=avatar, token=token, audience=audience)
+                    player = await room.join_player(
+                        ws=ws, name=name, avatar=avatar, token=token,
+                        audience=audience, auto_avatar=auto_avatar,
+                    )
                 continue
 
             if room and player:

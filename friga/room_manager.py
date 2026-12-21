@@ -52,41 +52,46 @@ def _strict_bool(val: Any, default: bool) -> bool:
     return val if isinstance(val, bool) else default
 
 ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-AVATAR_CHOICES = [
+PERSONA_PAIRS = [
+    ("PotatoKing", "potato_king"),
+    ("NoobMaster", "noob_master"),
+    ("ChickenNugget", "chicken_nugget"),
+    ("SleepyPanda", "sleepy_panda"),
+    ("WiFiThief", "wifi_thief"),
+    ("LadooLegend", "ladoo_legend"),
+    ("BrainLag", "brain_lag"),
+    ("NoodleNinja", "noodle_ninja"),
+    ("BiryaniBandit", "biryani_bandit"),
+    ("ConfusedUncle", "confused_uncle"),
+    ("DramaLlama", "drama_llama"),
+    ("PaniPuriBoss", "pani_puri_boss"),
+    ("KeyboardMonkey", "keyboard_monkey"),
+    ("LazyBuffalo", "lazy_buffalo"),
+    ("GobarGenius", "gobar_genius"),
+    ("PookieMonster", "pookie_monster"),
+    ("MangoCriminal", "mango_criminal"),
+    ("SamosaSamurai", "samosa_samurai"),
+    ("WalkingDisaster", "walking_disaster"),
+    ("QuantumChai", "quantum_chai"),
+    ("InvisibleDonkey", "invisible_donkey"),
+    ("AngryCoconut", "angry_coconut"),
+    ("CertifiedNoob", "certified_noob"),
+    ("ProfessionalLoser", "professional_loser"),
+    ("ExpiredMagician", "expired_magician"),
+]
+CREATIVE_NAMES = [name for name, _ in PERSONA_PAIRS]
+AVATAR_CHOICES = [av for _, av in PERSONA_PAIRS]
+LEGACY_AVATAR_CHOICES = [
     "fox", "panda", "frog", "octo",
     "lion", "dino", "bunny", "owl",
     "cat", "penguin", "dragon", "ghostie",
 ]
+VALID_AVATARS = set(AVATAR_CHOICES) | set(LEGACY_AVATAR_CHOICES)
+NAME_TO_AVATAR = {name.lower(): av for name, av in PERSONA_PAIRS}
+AVATAR_TO_NAME = {av: name for name, av in PERSONA_PAIRS}
 COLOR_CHOICES = [
     "#f43f5e", "#ec4899", "#a855f7", "#6366f1",
     "#3b82f6", "#06b6d4", "#10b981", "#f59e0b",
-]
-CREATIVE_NAMES = [
-    "PotatoKing",
-    "NoobMaster",
-    "ChickenNugget",
-    "SleepyPanda",
-    "WiFiThief",
-    "LadooLegend",
-    "BrainLag",
-    "NoodleNinja",
-    "BiryaniBandit",
-    "ConfusedUncle",
-    "DramaLlama",
-    "PaniPuriBoss",
-    "KeyboardMonkey",
-    "LazyBuffalo",
-    "GobarGenius",
-    "PookieMonster",
-    "MangoCriminal",
-    "SamosaSamurai",
-    "WalkingDisaster",
-    "QuantumChai",
-    "InvisibleDonkey",
-    "AngryCoconut",
-    "CertifiedNoob",
-    "ProfessionalLoser",
-    "ExpiredMagician",
 ]
 DRAWER_GRACE_SECONDS = 6.0
 HOST_RECONNECT_SECONDS = 60.0
@@ -380,6 +385,62 @@ class Room:
             self._schedule_empty_close()
         await self.broadcast_state()
 
+    def _pick_unique_persona(
+        self,
+        raw_name: str = "",
+        preferred_avatar: str = "",
+        allow_avatar_override: bool = False,
+        exclude_id: Optional[str] = None,
+    ) -> tuple[str, str]:
+        """Assign an unused random persona (name + aligned mascot) while honoring explicit picks."""
+        used_names = {
+            p.name.strip().lower()
+            for pid, p in self.players.items()
+            if pid != exclude_id and p.name
+        }
+        used_avatars = {
+            p.avatar
+            for pid, p in self.players.items()
+            if pid != exclude_id and p.avatar
+        }
+        valid_pref = preferred_avatar if preferred_avatar in VALID_AVATARS else ""
+
+        if raw_name:
+            if allow_avatar_override or not valid_pref:
+                matched_av = NAME_TO_AVATAR.get(raw_name.strip().lower())
+                if matched_av:
+                    return raw_name, matched_av
+            if valid_pref:
+                return raw_name, valid_pref
+            unused_av = [av for av in AVATAR_CHOICES if av not in used_avatars]
+            return raw_name, random.choice(unused_av or AVATAR_CHOICES)
+
+        paired_name = AVATAR_TO_NAME.get(valid_pref)
+        if paired_name and paired_name.lower() not in used_names:
+            if not allow_avatar_override or valid_pref not in used_avatars:
+                return paired_name, valid_pref
+
+        if valid_pref and not allow_avatar_override:
+            avail_names = [n for n in CREATIVE_NAMES if n.lower() not in used_names]
+            picked_name = random.choice(avail_names) if avail_names else self._pick_unique_name(exclude_id=exclude_id)
+            return picked_name, valid_pref
+
+        unused_pairs = [
+            (n, av) for n, av in PERSONA_PAIRS
+            if n.lower() not in used_names and av not in used_avatars
+        ]
+        if unused_pairs:
+            return random.choice(unused_pairs)
+        avail_names = [n for n in CREATIVE_NAMES if n.lower() not in used_names]
+        if avail_names:
+            n = random.choice(avail_names)
+            return n, NAME_TO_AVATAR.get(n.lower(), random.choice(AVATAR_CHOICES))
+        idx = len(self.players) + 1
+        while f"player{idx}" in used_names:
+            idx += 1
+        unused_av = [av for av in AVATAR_CHOICES if av not in used_avatars]
+        return f"Player{idx}", random.choice(unused_av or AVATAR_CHOICES)
+
     def _pick_unique_name(self, exclude_id: Optional[str] = None) -> str:
         """Pick an unused random creative one-word name for blank player joins."""
         used = {
@@ -402,17 +463,23 @@ class Room:
         avatar: str,
         token: str,
         audience: bool = False,
+        auto_avatar: bool = False,
     ) -> Player:
         self._cancel_empty_close()
         raw_clean = clean_user_text(name, max_len=18)
         if raw_clean:
             raw_clean = filter_family_text(raw_clean, bool(self.settings.get("safe_mode", False)))
-        clean_avatar = avatar if avatar in AVATAR_CHOICES else random.choice(AVATAR_CHOICES)
+        is_auto = auto_avatar or (avatar == "auto")
+        valid_avatar = avatar if avatar in VALID_AVATARS else ""
         game_label = getattr(self.game, "display_name", "") or "FrigaGames"
 
         existing = self.find_by_token(token)
         if existing:
             clean_name = raw_clean or existing.name or self._pick_unique_name(exclude_id=existing.id)
+            if valid_avatar and not is_auto:
+                clean_avatar = valid_avatar
+            else:
+                clean_avatar = existing.avatar if existing.avatar in VALID_AVATARS else random.choice(AVATAR_CHOICES)
             task = self._grace_tasks.pop(existing.id, None)
             if task and not task.done():
                 task.cancel()
@@ -453,7 +520,11 @@ class Room:
             await self.broadcast_state()
             return existing
 
-        clean_name = raw_clean or self._pick_unique_name()
+        clean_name, clean_avatar = self._pick_unique_persona(
+            raw_name=raw_clean,
+            preferred_avatar=valid_avatar,
+            allow_avatar_override=is_auto,
+        )
         player_id = f"p_{secrets.token_hex(4)}"
         player_token = secrets.token_urlsafe(16)
         is_first = (not audience) and (not any(p.is_host and not p.is_audience for p in self.players.values()))
