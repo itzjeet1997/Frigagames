@@ -101,14 +101,14 @@ function PreviewThatsOdd() {
         <text x="295" y="90" textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--accent-text)">🛹 Out-of-Box!</text>
         <g className="gp-odd-win">
           <rect x="253" y="98" width="84" height="24" rx="9" fill="#10b981" />
-          <text x="295" y="113.5" textAnchor="middle" fontSize="9.2" fontWeight="900" fill="#ffffff">🔥 Voted! +290</text>
+          <text x="295" y="113.5" textAnchor="middle" fontSize="8.8" fontWeight="900" fill="#ffffff">🤖 AI: Genius! +290</text>
         </g>
       </g>
 
-      {/* Animated Tap Cursor */}
+      {/* Animated AI Judge Scan */}
       <g className="gp-odd-cursor">
-        <circle cx="0" cy="0" r="9" fill="var(--accent-1)" fillOpacity="0.24" />
-        <circle cx="0" cy="0" r="4.5" fill="var(--accent-1)" stroke="#ffffff" strokeWidth="1.5" />
+        <circle cx="0" cy="0" r="10" fill="var(--accent-1)" fillOpacity="0.22" />
+        <text x="0" y="4" textAnchor="middle" fontSize="13">🤖</text>
       </g>
     </svg>
   );

@@ -161,6 +161,7 @@ class Room:
             "ink_panic": False,
             "ink_mode": "classic",
             # That's Odd
+            "odd_mode": "ai",
             "odd_rounds": 5,
             "odd_answer_time": 40,
             "odd_categories": ["everyday", "food_cravings", "travel_places", "pop_media", "wild_hypotheticals"],
@@ -719,6 +720,8 @@ class Room:
             if not valid_packs:
                 valid_packs = list(WORD_PACKS.keys())
 
+            raw_odd_mode = payload.get("odd_mode", self.settings["odd_mode"])
+            odd_mode = raw_odd_mode if isinstance(raw_odd_mode, str) and raw_odd_mode in ("ai", "vote") else "ai"
             odd_rounds = _safe_int(payload.get("odd_rounds"), self.settings["odd_rounds"], 1, 10)
             odd_answer_time = _safe_int(payload.get("odd_answer_time"), self.settings["odd_answer_time"], 20, 90)
             odd_categories = payload.get("odd_categories", self.settings["odd_categories"])
@@ -748,6 +751,7 @@ class Room:
                 "packs": valid_packs,
                 "ink_panic": _strict_bool(payload.get("ink_panic"), bool(self.settings["ink_panic"])),
                 "ink_mode": ink_mode,
+                "odd_mode": odd_mode,
                 "odd_rounds": odd_rounds,
                 "odd_answer_time": odd_answer_time,
                 "odd_categories": valid_cats,

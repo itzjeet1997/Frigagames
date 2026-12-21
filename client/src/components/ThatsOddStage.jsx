@@ -7,7 +7,15 @@ export function ThatsOddStage({ roomState, sendWs }) {
   const players = roomState.players || [];
   const activeCount = players.filter((p) => p.connected && !p.isAudience).length;
   const hasCrowd = Boolean(g.hasCrowd || players.some((p) => p.connected && p.isAudience));
+  const isAiMode = g.mode !== "vote";
   const totalV = Math.max(1, Number(g.totalVotes || 0));
+  const maxAiPts = Math.max(100, ...(g.cards || []).map((c) => Number(c.points || 0)));
+  const providerTitle =
+    g.judgeProvider === "gemini"
+      ? "Gemini AI Judge"
+      : g.judgeProvider === "groq"
+        ? "Groq AI Judge"
+        : "Smart Auto-Judge";
 
   return (
     <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3 phase-enter">
@@ -27,7 +35,11 @@ export function ThatsOddStage({ roomState, sendWs }) {
                 {g.submittedCount || 0}/{activeCount} answers locked in
               </h3>
               <p className="text-xs text-[var(--text-muted)]">
-                {roomState.isAudience ? "Hang tight — you'll vote on their answers next!" : "Players are typing on their phones..."}
+                {roomState.isAudience
+                  ? isAiMode
+                    ? "Hang tight — the AI Judge is grading everyone next!"
+                    : "Hang tight — you'll vote on their answers next!"
+                  : "Players are typing on their phones..."}
               </p>
             </>
           ) : g.yourAnswer ? (
@@ -68,12 +80,26 @@ export function ThatsOddStage({ roomState, sendWs }) {
         </div>
       )}
 
+      {g.phase === "judging" && (
+        <div className="glass-card p-6 text-center flex flex-col items-center gap-3">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--accent-soft)] border border-[var(--glass-border)] flex items-center justify-center text-3xl animate-bounce">
+            🤖
+          </div>
+          <h3 className="font-extrabold text-lg">AI Judge is grading every answer...</h3>
+          <p className="text-xs text-[var(--text-muted)] max-w-sm">
+            Spotting sneaky duplicates, catching off-topic stretches, and scoring your cleverness ({g.submittedCount || 0} answers locked in).
+          </p>
+        </div>
+      )}
+
       {(g.phase === "voting" || g.phase === "reveal") && (
         <>
           <div className="text-center text-xs font-bold text-[var(--text-muted)]">
             {g.phase === "voting"
               ? "Pick the most Out-of-the-Box relevant answer 🔥 (or flag off-topic ❌)"
-              : "Round Results — Common vs Out-of-the-Box!"}
+              : isAiMode
+                ? `🤖 ${providerTitle} Verdict — Common vs Out-of-the-Box!`
+                : "Round Results — Common vs Out-of-the-Box!"}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {(g.cards || []).map((card) => {
@@ -134,9 +160,18 @@ export function ThatsOddStage({ roomState, sendWs }) {
                       </div>
                     )
                   ) : (
-                    <div className="flex justify-between items-center text-xs pt-1">
-                      <span className="text-[var(--text-muted)]">{tierLabels[card.tier] || ""}</span>
-                      <strong className="text-emerald-500 text-sm">+{card.points}</strong>
+                    <div className="flex flex-col gap-1.5 pt-1">
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="font-semibold text-[var(--text-muted)]">{tierLabels[card.tier] || ""}</span>
+                        <strong className={`text-sm ${card.points > 0 ? "text-emerald-500" : "text-rose-500"}`}>
+                          +{card.points}
+                        </strong>
+                      </div>
+                      {isAiMode && card.aiComment && (
+                        <div className="text-[11px] font-semibold italic px-2.5 py-1.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--text-main)] leading-snug">
+                          🤖 &ldquo;{card.aiComment}&rdquo;
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -146,13 +181,24 @@ export function ThatsOddStage({ roomState, sendWs }) {
 
           {g.phase === "reveal" && (g.cards || []).length > 0 && (
             <div className="glass-card p-3.5 flex flex-col gap-2">
-              <h4 className="font-bold text-sm">
-                📊 {hasCrowd ? "Player & Crowd Vote Chart" : "Vote Breakdown"} ({g.totalVotes || 0} votes)
-              </h4>
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-bold text-sm">
+                  {isAiMode
+                    ? `🤖 ${providerTitle} Scoreboard`
+                    : `📊 ${hasCrowd ? "Player & Crowd Vote Chart" : "Vote Breakdown"} (${g.totalVotes || 0} votes)`}
+                </h4>
+                {isAiMode && g.judgeProvider === "smart" && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] text-[var(--text-muted)]">
+                    Auto Mode
+                  </span>
+                )}
+              </div>
               {[...(g.cards || [])]
-                .sort((a, b) => (b.votes || 0) - (a.votes || 0))
+                .sort((a, b) => (isAiMode ? (b.points || 0) - (a.points || 0) : (b.votes || 0) - (a.votes || 0)))
                 .map((card) => {
-                  const pct = Math.round(((card.votes || 0) / totalV) * 100);
+                  const pct = isAiMode
+                    ? Math.round(((card.points || 0) / maxAiPts) * 100)
+                    : Math.round(((card.votes || 0) / totalV) * 100);
                   return (
                     <div key={card.id} className="grid grid-cols-[minmax(80px,1.2fr)_2fr_auto] items-center gap-2 text-xs">
                       <span className="truncate font-semibold">
@@ -163,13 +209,15 @@ export function ThatsOddStage({ roomState, sendWs }) {
                           className={`h-full rounded-full ${
                             card.tier === "out_of_box"
                               ? "bg-gradient-to-r from-amber-400 to-pink-500"
-                              : "bg-gradient-to-r from-indigo-500 to-pink-500"
+                              : card.tier === "offtopic"
+                                ? "bg-rose-500/70"
+                                : "bg-gradient-to-r from-indigo-500 to-pink-500"
                           }`}
                           style={{ width: `${Math.max(4, pct)}%` }}
                         />
                       </div>
                       <span className="font-bold text-[var(--text-muted)]">
-                        {card.votes || 0} ({pct}%)
+                        {isAiMode ? `+${card.points || 0} pts` : `${card.votes || 0} (${pct}%)`}
                       </span>
                     </div>
                   );

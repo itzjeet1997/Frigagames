@@ -132,8 +132,31 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
 
   if (gid === "thats_odd") {
     const activeCats = new Set(s.odd_categories || []);
+    const audienceCount = (roomState.players || []).filter((p) => p.connected && p.isAudience).length;
+    const aiReady = Boolean(roomState.game?.aiConfigured);
+    const oddMode = s.odd_mode || "ai";
     return (
       <div className="flex flex-col gap-3">
+        <SegmentedControl
+          label="Scoring Engine"
+          subtitle={
+            oddMode === "ai"
+              ? aiReady
+                ? "Free-Tier LLM Judge · No Voting"
+                : "Smart Auto-Judge · Add API Key for LLM"
+              : audienceCount > 0
+                ? "Crowd & Friends Vote"
+                : "Friends Vote on Cards"
+          }
+          value={oddMode}
+          disabled={!isHost}
+          options={[
+            { value: "ai", label: "🤖 AI Judge (Core)" },
+            { value: "vote", label: audienceCount > 0 ? "🗳️ Friends & Crowd" : "🗳️ Classic Vote" },
+          ]}
+          onChange={(v) => onUpdateSettings({ odd_mode: v })}
+        />
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <SegmentedControl
             label="Rounds"

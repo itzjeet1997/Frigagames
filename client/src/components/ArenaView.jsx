@@ -88,8 +88,8 @@ export function ArenaView({
       return "Next Step →";
     }
     if (gid === "thats_odd") {
-      if (g.phase === "answering") return "Start Vote →";
-      if (g.phase === "voting") return "Reveal Now →";
+      if (g.phase === "answering") return g.mode === "ai" ? "Judge Now →" : "Start Vote →";
+      if (g.phase === "judging" || g.phase === "voting") return "Reveal Now →";
       return "Next Prompt →";
     }
     if (gid === "hidden_mole") {
@@ -133,7 +133,18 @@ export function ArenaView({
   const renderHudCenter = () => {
     if (gid !== "ink_rush") {
       let sub = "";
-      if (gid === "thats_odd") sub = g.phase === "voting" ? "VOTE TIME" : g.phase === "reveal" ? "REVEAL" : "THINK SIDEWAYS";
+      if (gid === "thats_odd") {
+        sub =
+          g.phase === "judging"
+            ? "AI JUDGING"
+            : g.phase === "voting"
+              ? "VOTE TIME"
+              : g.phase === "reveal"
+                ? g.mode === "ai"
+                  ? "AI VERDICT"
+                  : "REVEAL"
+                : "THINK SIDEWAYS";
+      }
       else if (gid === "hidden_mole") sub = `CATEGORY: ${(g.category || "").toUpperCase()}`;
       else if (gid === "signal_grid") sub = g.subphase === "clue" ? "WAITING FOR SIGNAL" : "TAP MATCHING TILES";
       else if (gid === "blitz_quiz") sub = g.phase === "reveal" ? "ANSWER REVEAL" : "FASTEST FINGER WINS";

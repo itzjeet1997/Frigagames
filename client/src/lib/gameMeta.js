@@ -16,7 +16,7 @@ export const GAME_META = {
     badgeCount: "2+ Players",
     minPlayers: 2,
     setupTitle: "That's Odd Lobby",
-    tagline: "5 categories. Obvious answers lose — weirdly relevant answers win big.",
+    tagline: "5 categories. Free AI scores cleverness & roasts obvious copycats — no voting wait!",
     chatHint: "Table banter...",
   },
   hidden_mole: {
@@ -71,6 +71,8 @@ export function getActiveModifiersList(gameId, settings = {}) {
     if (settings.ink_mode === "knockoff") mods.push("⚡ Knock-Off");
     else if (settings.ink_mode === "relay") mods.push("🔗 Relay Chain");
     if (settings.ink_panic) mods.push("⏱️ Panic 20s");
+  } else if (gameId === "thats_odd") {
+    mods.push(settings.odd_mode === "vote" ? "🗳️ Classic Vote" : "🤖 AI Judge");
   } else if (gameId === "hidden_mole") {
     mods.push("⚖️ Auto Roles (Civ > Imp >= White)");
     if (Number(settings.mole_discussion_time || 0) > 0) {

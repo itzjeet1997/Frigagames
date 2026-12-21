@@ -9,6 +9,11 @@ import time
 import unicodedata
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
+from friga.ai_judge import (
+    _compute_scores_from_judgement,
+    configured_provider_label,
+    judge_thats_odd_round,
+)
 from friga.games.base import GamePlugin, clean_user_text
 from friga.games.ink_rush import levenshtein
 from friga.words import THATS_ODD_CATEGORIES, filter_family_text, get_thats_odd_categories
@@ -18,6 +23,8 @@ if TYPE_CHECKING:
 
 VOTE_DURATION = 22
 REVEAL_DURATION = 7
+REVEAL_AI_DURATION = 10
+JUDGING_TIMEOUT = 8
 
 
 def _norm_answer(text: str) -> str:
@@ -68,22 +75,30 @@ class ThatsOddGame(GamePlugin):
         self.voters_done: Set[str] = set()
 
         self.total_odd_votes: Dict[str, int] = {}
+        self.ai_top_counts: Dict[str, int] = {}
         self.common_counts: Dict[str, int] = {}
+        self.judge_provider: str = configured_provider_label()
 
         self._tick_task: Optional[asyncio.Task] = None
+        self._judge_task: Optional[asyncio.Task] = None
+
+    def _is_ai_mode(self) -> bool:
+        return str(self.room.settings.get("odd_mode", "ai")) != "vote"
 
     def _answer_time(self) -> int:
         return max(20, min(90, int(self.room.settings.get("odd_answer_time", 40))))
 
     async def cleanup(self) -> None:
         cur = asyncio.current_task()
-        if self._tick_task and not self._tick_task.done() and self._tick_task is not cur:
-            self._tick_task.cancel()
-            try:
-                await self._tick_task
-            except asyncio.CancelledError:
-                pass
-        self._tick_task = None
+        for t_attr in ("_tick_task", "_judge_task"):
+            task = getattr(self, t_attr, None)
+            if task and not task.done() and task is not cur:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            setattr(self, t_attr, None)
 
     async def start(self) -> None:
         if self._starting:
@@ -105,7 +120,9 @@ class ThatsOddGame(GamePlugin):
             self.current_round = 0
             self.used_prompts.clear()
             self.total_odd_votes.clear()
+            self.ai_top_counts.clear()
             self.common_counts.clear()
+            self.judge_provider = configured_provider_label()
             for p in self.room.players.values():
                 p.score = 0
                 p.round_points = 0
@@ -161,6 +178,15 @@ class ThatsOddGame(GamePlugin):
         self.current_prompt = prompt
 
     async def _start_next_round(self) -> None:
+        cur = asyncio.current_task()
+        if self._judge_task and not self._judge_task.done() and self._judge_task is not cur:
+            self._judge_task.cancel()
+            try:
+                await self._judge_task
+            except asyncio.CancelledError:
+                pass
+        self._judge_task = None
+
         if self.current_round >= self.total_rounds:
             await self._finish_match()
             return
@@ -223,8 +249,19 @@ class ThatsOddGame(GamePlugin):
         all_voters = connected + audience
         any_can_vote = any(len(self._votable_targets(p.id)) > 0 for p in all_voters)
 
-        self.phase = "voting"
         self.clear_pause()
+        if self._is_ai_mode():
+            cur = asyncio.current_task()
+            if self._judge_task and not self._judge_task.done() and self._judge_task is not cur:
+                self._judge_task.cancel()
+            self.phase = "judging"
+            self.phase_end_ts = time.monotonic() + JUDGING_TIMEOUT
+            await self.room.broadcast_state()
+            snap_round = self.current_round
+            self._judge_task = asyncio.create_task(self._run_ai_judgement(snap_round))
+            return
+
+        self.phase = "voting"
         if (len(connected) <= 2 and not audience) or not any_can_vote:
             await self.room.broadcast({
                 "type": "system_notice",
@@ -235,6 +272,84 @@ class ThatsOddGame(GamePlugin):
             return
 
         self.phase_end_ts = time.monotonic() + VOTE_DURATION
+        await self.room.broadcast_state()
+
+    async def _run_ai_judgement(self, snap_round: int) -> None:
+        try:
+            safe_mode = bool(self.room.settings.get("safe_mode", False))
+            items = [self.answers[pid] for pid in self.shuffled_order if pid in self.answers]
+            verdicts, provider = await judge_thats_odd_round(
+                self.current_prompt,
+                str(self.current_category.get("label", "Prompt")),
+                items,
+                safe_mode=safe_mode,
+            )
+            if self.phase != "judging" or self.current_round != snap_round:
+                return
+            await self._apply_ai_verdicts(verdicts, provider)
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            if self.phase == "judging" and self.current_round == snap_round:
+                await self._fallback_ai_reveal()
+
+    async def _fallback_ai_reveal(self) -> None:
+        safe_mode = bool(self.room.settings.get("safe_mode", False))
+        indexed = []
+        for idx, pid in enumerate(self.shuffled_order):
+            ans = self.answers.get(pid)
+            if not ans:
+                continue
+            indexed.append({
+                "pid": pid,
+                "alias": f"a{idx}",
+                "text": ans["text"],
+                "norm": ans["norm"],
+                "isCommon": bool(ans.get("isCommon", False)),
+            })
+        verdicts, provider = _compute_scores_from_judgement(indexed, None, "smart", safe_mode)
+        await self._apply_ai_verdicts(verdicts, provider)
+
+    async def _apply_ai_verdicts(self, verdicts: Dict[str, Dict[str, Any]], provider: str) -> None:
+        if self.phase != "judging":
+            return
+        self.judge_provider = provider or "smart"
+        self.phase = "reveal"
+        self.clear_pause()
+        self.phase_end_ts = time.monotonic() + REVEAL_AI_DURATION
+
+        for pid, ans in self.answers.items():
+            v = verdicts.get(pid, {})
+            is_common = bool(v.get("isCommon", ans.get("isCommon", False)))
+            tier = str(v.get("tier", "unique"))
+            pts = int(v.get("points", 140))
+
+            ans["isCommon"] = is_common
+            ans["tier"] = tier
+            ans["points"] = pts
+            ans["votes"] = 0
+            ans["offtopicFlags"] = 0
+            ans["aiComment"] = str(v.get("aiComment", ""))
+            ans["creativity"] = int(v.get("creativity", 0))
+            ans["relevance"] = int(v.get("relevance", 0))
+
+            if tier == "common":
+                self.common_counts[pid] = self.common_counts.get(pid, 0) + 1
+            elif tier == "out_of_box":
+                self.ai_top_counts[pid] = self.ai_top_counts.get(pid, 0) + 1
+
+            player = self.room.players.get(pid)
+            if player:
+                if tier in ("unique", "out_of_box"):
+                    player.streak += 1
+                    streak_bonus = min(120, (player.streak - 1) * 40)
+                    pts += streak_bonus
+                    ans["points"] = pts
+                else:
+                    player.streak = 0
+                player.round_points = pts
+                player.score += pts
+
         await self.room.broadcast_state()
 
     async def _reveal_round(self) -> None:
@@ -300,6 +415,15 @@ class ThatsOddGame(GamePlugin):
                     "winner": p.name,
                     "detail": f"{self.total_odd_votes[pid]} Out-of-the-Box votes",
                 })
+        elif self.ai_top_counts:
+            pid = max(self.ai_top_counts, key=self.ai_top_counts.get)  # type: ignore[arg-type]
+            p = self.room.players.get(pid)
+            if p:
+                awards.append({
+                    "badge": "🤖 AI Genius",
+                    "winner": p.name,
+                    "detail": f"{self.ai_top_counts[pid]} Out-of-the-Box AI picks",
+                })
         if self.common_counts:
             pid = max(self.common_counts, key=self.common_counts.get)  # type: ignore[arg-type]
             p = self.room.players.get(pid)
@@ -335,6 +459,11 @@ class ThatsOddGame(GamePlugin):
                 if self._time_left() <= 0:
                     if self.phase == "answering":
                         await self._begin_voting()
+                    elif self.phase == "judging":
+                        cur = asyncio.current_task()
+                        if self._judge_task and not self._judge_task.done() and self._judge_task is not cur:
+                            self._judge_task.cancel()
+                        await self._fallback_ai_reveal()
                     elif self.phase == "voting":
                         await self._reveal_round()
                     elif self.phase == "reveal":
@@ -419,6 +548,10 @@ class ThatsOddGame(GamePlugin):
             self.clear_pause()
             if self.phase == "answering":
                 await self._begin_voting()
+            elif self.phase == "judging":
+                if self._judge_task and not self._judge_task.done():
+                    self._judge_task.cancel()
+                await self._fallback_ai_reveal()
             elif self.phase == "voting":
                 await self._reveal_round()
             elif self.phase == "reveal":
@@ -477,11 +610,16 @@ class ThatsOddGame(GamePlugin):
                 "votedByYou": self.odd_votes.get(viewer.id) == pid,
                 "points": ans["points"] if self.phase == "reveal" else 0,
                 "tier": ans["tier"] if self.phase == "reveal" else "pending",
+                "aiComment": ans.get("aiComment", "") if self.phase == "reveal" else "",
+                "creativity": ans.get("creativity", 0) if self.phase == "reveal" else 0,
             })
 
         return {
             "gameId": self.game_id,
             "displayName": self.display_name,
+            "mode": "ai" if self._is_ai_mode() else "vote",
+            "judgeProvider": self.judge_provider,
+            "aiConfigured": configured_provider_label() != "smart",
             "phase": self.phase,
             "currentRound": self.current_round,
             "totalRounds": self.total_rounds,

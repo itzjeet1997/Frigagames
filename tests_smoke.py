@@ -1030,7 +1030,7 @@ async def run_tests() -> None:
     await to3.send_json({"type": "join_room", "create": False, "roomCode": jto1["roomCode"], "name": "TO3", "avatar": "cat"})
     await to3.recv_until("session_joined")
     await to1.recv_state(lambda m: len(m["players"]) == 3)
-    await to1.send_json({"type": "update_settings", "odd_rounds": 1})
+    await to1.send_json({"type": "update_settings", "odd_rounds": 1, "odd_mode": "vote"})
     await to1.send_json({"type": "start_game"})
     await to1.recv_state(lambda m: m["game"]["phase"] == "answering")
     await to1.send_json({"type": "odd_submit_answer", "text": "umbrella"})
@@ -1192,6 +1192,67 @@ async def run_tests() -> None:
     assert pa_room.players[jpa4["playerId"]].avatar == "quantum_chai"
 
     for cli in (pa1, pa2, pa3, pa4):
+        await cli.close()
+
+    # 13. That's Odd AI Judge core mode (no voting) + LLM JSON validation & secret isolation
+    from friga.ai_judge import _compute_scores_from_judgement, configured_provider_label
+    import os
+    ai1 = await MiniWsClient.connect()
+    await ai1.send_json({"type": "join_room", "create": True, "name": "AI1", "avatar": "potato_king", "gameId": "thats_odd"})
+    jai1 = await ai1.recv_until("session_joined")
+    ai2 = await MiniWsClient.connect()
+    await ai2.send_json({"type": "join_room", "create": False, "roomCode": jai1["roomCode"], "name": "AI2", "avatar": "samosa_samurai"})
+    await ai2.recv_until("session_joined")
+    ai3 = await MiniWsClient.connect()
+    await ai3.send_json({"type": "join_room", "create": False, "roomCode": jai1["roomCode"], "name": "AI3", "avatar": "quantum_chai"})
+    await ai3.recv_until("session_joined")
+    await ai1.recv_state(lambda m: len(m["players"]) == 3)
+    await ai1.send_json({"type": "update_settings", "odd_rounds": 1})
+    await ai1.send_json({"type": "start_game"})
+    st_ai_ans = await ai1.recv_state(lambda m: m["game"]["phase"] == "answering")
+    assert st_ai_ans["game"]["mode"] == "ai"
+    await ai1.send_json({"type": "odd_submit_answer", "text": "bike"})
+    await ai2.send_json({"type": "odd_submit_answer", "text": "bicycle"})
+    await ai3.send_json({"type": "odd_submit_answer", "text": "asdfghjkl"})
+    st_ai_rev = await ai1.recv_state(lambda m: m["game"]["phase"] == "reveal")
+    by_txt = {c["text"]: c for c in st_ai_rev["game"]["cards"]}
+    assert by_txt["bike"]["isCommon"] and by_txt["bicycle"]["isCommon"], "Semantic synonyms should share common tier"
+    assert by_txt["asdfghjkl"]["tier"] == "offtopic" and by_txt["asdfghjkl"]["points"] == 0
+    assert all(bool(c.get("aiComment")) for c in st_ai_rev["game"]["cards"])
+
+    # Structured LLM output clamping & injection hardening test
+    mock_items = [
+        {"pid": "p1", "alias": "a0", "text": "pizza", "norm": "pizza", "isCommon": False},
+        {"pid": "p2", "alias": "a1", "text": "pepperoni slice", "norm": "pepperoni slice", "isCommon": False},
+        {"pid": "p3", "alias": "a2", "text": "laser submarine", "norm": "laser submarine", "isCommon": False},
+    ]
+    mock_llm = {
+        "results": [
+            {"id": "a0", "commonGroup": "pizza", "relevance": 90, "creativity": 9999, "quip": "<b>Nice</b>"},
+            {"id": "a1", "commonGroup": "pizza", "relevance": 85, "creativity": 40, "quip": "Same dish"},
+            {"id": "a2", "commonGroup": "none", "relevance": 95, "creativity": 92, "quip": "Brilliant chaos!"},
+        ]
+    }
+    verdicts, prov = _compute_scores_from_judgement(mock_items, mock_llm, "gemini", safe_mode=False)
+    assert prov == "gemini"
+    assert verdicts["p1"]["tier"] == "common" and verdicts["p2"]["tier"] == "common"
+    assert verdicts["p3"]["tier"] == "out_of_box" and 210 <= verdicts["p3"]["points"] <= 300
+    assert "<" not in verdicts["p1"]["aiComment"]
+    # Verify env secrets never appear in serialized room state
+    prev_k = os.environ.get("GEMINI_API_KEY")
+    os.environ["GEMINI_API_KEY"] = "SECRET_TEST_KEY_SHOULD_NEVER_LEAK"
+    try:
+        assert configured_provider_label() == "gemini"
+        ai_room = room_manager.get_room(jai1["roomCode"])
+        pub_blob = json.dumps(ai_room.game.get_public_state(ai_room.players[jai1["playerId"]]))
+        assert "SECRET_TEST_KEY_SHOULD_NEVER_LEAK" not in pub_blob
+    finally:
+        if prev_k is None:
+            os.environ.pop("GEMINI_API_KEY", None)
+        else:
+            os.environ["GEMINI_API_KEY"] = prev_k
+
+    for cli in (ai1, ai2, ai3):
         await cli.close()
 
     for cli, _, _ in b_clients:
