@@ -33,7 +33,7 @@
       <div id="loading-overlay-text" style="font-weight:700;font-size:0.95rem;">Loading game screen...</div>
     </div>
   </div>
-  <div id="reconnect-banner" class="reconnect-banner hidden">⚡ Connection dropped — reconnecting to your gathering...</div>
+  <div id="reconnect-banner" class="reconnect-banner hidden">⚡ Connection dropped — reconnecting to room...</div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- ================= HOME / JOIN VIEW ================= -->
@@ -125,7 +125,7 @@
           </div>
 
           <button id="btn-create-room" class="btn btn-primary btn-lg">
-            <span>Host New Gathering</span>
+            <span>Host New Game</span>
             <span class="btn-arrow">→</span>
           </button>
 
@@ -187,7 +187,7 @@
 
         <section class="glass-card panel-lobby-chat">
           <div class="panel-header">
-            <h3>Just Chat</h3>
+            <h3>Chat</h3>
           </div>
           <div id="lobby-chat-log" class="chat-log"></div>
           <form id="lobby-chat-form" class="chat-form">
@@ -405,6 +405,21 @@
         <button id="btn-native-share" class="btn btn-glass hidden">Share...</button>
       </div>
       <button id="btn-open-tv" class="btn btn-glass btn-sm full-width" type="button">📺 Open TV / Big-Screen Display</button>
+    </div>
+  </div>
+
+  <!-- ================= HOST RE-ENTRY PROMPT MODAL ================= -->
+  <div id="modal-host-prompt" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="glass-card modal-card">
+      <div class="modal-header">
+        <h2 id="host-prompt-title">Existing Room Still Open</h2>
+        <button id="btn-close-host-prompt" class="btn btn-icon btn-sm" type="button">✕</button>
+      </div>
+      <p id="host-prompt-body" class="hint-sub"></p>
+      <div class="modal-actions">
+        <button id="btn-enter-old-game" class="btn btn-primary" type="button">Enter Old Game</button>
+        <button id="btn-host-prompt-secondary" class="btn btn-glass" type="button">Create a New Game</button>
+      </div>
     </div>
   </div>
 

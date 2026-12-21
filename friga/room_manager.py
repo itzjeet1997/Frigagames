@@ -59,6 +59,7 @@ CREATIVE_NAMES = [
 ]
 DRAWER_GRACE_SECONDS = 6.0
 HOST_RECONNECT_SECONDS = 60.0
+EMPTY_ROOM_SECONDS = 10.0
 PLAYER_RETAIN_SECONDS = 120.0
 
 
@@ -143,9 +144,49 @@ class Room:
         self.game: GamePlugin = GAME_REGISTRY[valid_gid](self)
         self.created_at = time.monotonic()
         self.empty_since: Optional[float] = None
+        self.empty_grace_seconds: float = EMPTY_ROOM_SECONDS
+        self._empty_deadline: Optional[float] = None
+        self._empty_task: Optional[asyncio.Task] = None
         self.host_grace_seconds: float = HOST_RECONNECT_SECONDS
         self.host_disconnect_deadline: Optional[float] = None
         self._grace_tasks: Dict[str, asyncio.Task] = {}
+
+    def get_host_grace_left(self) -> int:
+        if self.host_disconnect_deadline is None:
+            return int(self.host_grace_seconds)
+        return max(0, int(math.ceil(self.host_disconnect_deadline - time.monotonic())))
+
+    def get_empty_grace_left(self) -> Optional[int]:
+        if self._empty_deadline is None:
+            return None
+        return max(0, int(math.ceil(self._empty_deadline - time.monotonic())))
+
+    def _cancel_empty_close(self) -> None:
+        self.empty_since = None
+        self._empty_deadline = None
+        if self._empty_task and not self._empty_task.done():
+            self._empty_task.cancel()
+        self._empty_task = None
+
+    def _schedule_empty_close(self) -> None:
+        if self.connected_humans() or self.spectators:
+            return
+        if self._empty_task and not self._empty_task.done():
+            return
+        now = time.monotonic()
+        self.empty_since = now
+        self._empty_deadline = now + self.empty_grace_seconds
+        self._empty_task = asyncio.create_task(self._handle_empty_close())
+
+    async def _handle_empty_close(self) -> None:
+        try:
+            await asyncio.sleep(self.empty_grace_seconds)
+            if not self.connected_humans() and not self.spectators:
+                await self.close_room(
+                    f"Everyone left the room — closed after {int(self.empty_grace_seconds)}s."
+                )
+        except asyncio.CancelledError:
+            return
 
     def connected_players(self) -> List[Player]:
         return [p for p in self.players.values() if p.connected and not p.is_audience]
@@ -268,7 +309,7 @@ class Room:
         return None
 
     async def join_spectator(self, ws: WebSocketConnection) -> str:
-        self.empty_since = None
+        self._cancel_empty_close()
         spec_id = f"tv_{secrets.token_hex(4)}"
         self.spectators[spec_id] = ws
         await ws.send_json({
@@ -290,7 +331,7 @@ class Room:
     async def disconnect_spectator(self, spec_id: str) -> None:
         self.spectators.pop(spec_id, None)
         if not self.connected_humans() and not self.spectators:
-            self.empty_since = time.monotonic()
+            self._schedule_empty_close()
         await self.broadcast_state()
 
     def _pick_unique_name(self, exclude_id: Optional[str] = None) -> str:
@@ -316,9 +357,10 @@ class Room:
         token: str,
         audience: bool = False,
     ) -> Player:
-        self.empty_since = None
+        self._cancel_empty_close()
         raw_clean = " ".join(name.strip().split())[:18]
         clean_avatar = avatar if avatar in AVATAR_CHOICES else random.choice(AVATAR_CHOICES)
+        game_label = getattr(self.game, "display_name", "") or "FrigaGames"
 
         existing = self.find_by_token(token)
         if existing:
@@ -353,7 +395,7 @@ class Room:
             })
             await self.broadcast({
                 "type": "system_notice",
-                "message": f"🔄 {existing.name} joined back into the room!",
+                "message": f"🔄 {existing.name} joined back into {game_label} via {self.code}!",
                 "tone": "join",
             })
             await self.game.on_player_join(existing, is_reconnect=True)
@@ -395,7 +437,7 @@ class Room:
         })
         await self.broadcast({
             "type": "system_notice",
-            "message": f"{player.name} joined {'the Audience 🍿' if audience else 'the gathering!'}",
+            "message": f"{player.name} joined {game_label}{' Crowd' if audience else ''} via {self.code}",
             "tone": "join",
         })
         await self.game.on_player_join(player, is_reconnect=False)
@@ -422,7 +464,7 @@ class Room:
         player.disconnected_at = time.monotonic()
 
         if not self.connected_humans() and not self.spectators:
-            self.empty_since = time.monotonic()
+            self._schedule_empty_close()
 
         wait_sec = int(self.host_grace_seconds)
         if player.is_host:
@@ -465,23 +507,20 @@ class Room:
         try:
             target_player = self.players.get(player_id)
             is_host = bool(target_player and target_player.is_host)
-            first_step = min(DRAWER_GRACE_SECONDS, self.host_grace_seconds) if is_host else DRAWER_GRACE_SECONDS
-            await asyncio.sleep(first_step)
+            if is_host:
+                await asyncio.sleep(self.host_grace_seconds)
+                player = self.players.get(player_id)
+                if player and not player.connected and player.is_host:
+                    await self.close_room(
+                        f"Host ({player.name}) did not return within {int(self.host_grace_seconds)}s. Round ended and room closed."
+                    )
+                return
+
+            await asyncio.sleep(DRAWER_GRACE_SECONDS)
             player = self.players.get(player_id)
             if not player or player.connected:
                 return
             await self.game.on_player_leave(player)
-
-            if player.is_host:
-                rem = max(0.0, self.host_grace_seconds - first_step)
-                if rem > 0:
-                    await asyncio.sleep(rem)
-                player = self.players.get(player_id)
-                if player and not player.connected and player.is_host:
-                    await self.close_room(
-                        f"Host ({player.name}) did not return within {int(self.host_grace_seconds)}s. Game ended and room closed."
-                    )
-                return
 
             await asyncio.sleep(PLAYER_RETAIN_SECONDS)
             player = self.players.get(player_id)
@@ -520,7 +559,7 @@ class Room:
                     "tone": "info",
                 })
         if not self.connected_humans() and not self.spectators:
-            self.empty_since = time.monotonic()
+            self._schedule_empty_close()
         await self._reconcile_audience_modes()
         await self.game.on_player_leave(player)
         await self.broadcast_state()
@@ -615,7 +654,7 @@ class Room:
                 return
             target_id = str(payload.get("targetId", ""))
             target = self.players.get(target_id)
-            if target and target.id != player.id and target.connected:
+            if target and target.id != player.id and target.connected and not target.is_audience:
                 for p in self.players.values():
                     p.is_host = (p.id == target.id)
                 await self.broadcast({
@@ -631,7 +670,8 @@ class Room:
                 ws = player.ws
                 if ws is not None:
                     await self.disconnect_player(player, ws)
-                player.ws = None
+                if player.ws is ws:
+                    player.ws = None
                 if ws and not ws.closed:
                     try:
                         await ws.close(1000, "Host left room")
@@ -663,6 +703,7 @@ class Room:
         await self.game.handle_message(player, msg_type, payload)
 
     async def cleanup(self) -> None:
+        self._cancel_empty_close()
         for task in self._grace_tasks.values():
             if not task.done():
                 task.cancel()
@@ -698,11 +739,11 @@ class RoomManager:
 
     async def sweep_loop(self) -> None:
         while True:
-            await asyncio.sleep(60)
+            await asyncio.sleep(10)
             now = time.monotonic()
             stale_codes = [
                 code for code, room in self.rooms.items()
-                if room.empty_since is not None and now - room.empty_since > 300
+                if room.empty_since is not None and now - room.empty_since > room.empty_grace_seconds
             ]
             for code in stale_codes:
                 room = self.rooms.pop(code, None)

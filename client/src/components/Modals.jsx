@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { generateQrSvg } from "../lib/qr";
 import { sound } from "../lib/sound";
 import { AppleSwitch, SegmentedControl } from "./GlassControls";
@@ -188,6 +188,67 @@ export function SoundModal({ open, onClose, audioPrefs, setAudioPrefs }) {
         >
           🎵 Preview Sound
         </button>
+      </div>
+    </div>
+  );
+}
+
+export function HostRoomPromptModal({ prompt, onEnterOldGame, onCreateNewGame, onCancel }) {
+  const [secs, setSecs] = useState(prompt?.secondsLeft || 0);
+
+  useEffect(() => {
+    setSecs(prompt?.secondsLeft || 0);
+    if (!prompt) return undefined;
+    const iv = setInterval(() => {
+      setSecs((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [prompt]);
+
+  if (!prompt) return null;
+  const isJoinVariant = prompt.variant === "join_as_host";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-md grid place-items-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="glass-card w-full max-w-md p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)] phase-enter">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-lg font-extrabold">
+            {isJoinVariant ? `Enter Hosted Room ${prompt.roomCode}?` : `Old ${prompt.gameName} Room Open`}
+          </h2>
+          <button type="button" className="btn-glass w-8 h-8 rounded-full" onClick={onCancel} aria-label="Close">
+            ✕
+          </button>
+        </div>
+
+        <p className="text-sm text-[var(--text-muted)] leading-relaxed">
+          You left <strong>{prompt.gameName}</strong> (Room{" "}
+          <strong className="text-[var(--accent-text)] tracking-widest">{prompt.roomCode}</strong>).
+          {secs > 0
+            ? ` It stays open for ${secs}s before closing automatically.`
+            : " Its return window is nearly up!"}
+        </p>
+
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+          <button type="button" className="btn-primary flex-1 py-2.5 text-sm" onClick={onEnterOldGame}>
+            Enter Old Game ({prompt.roomCode})
+          </button>
+          {isJoinVariant ? (
+            <button type="button" className="btn-glass flex-1 py-2.5 text-sm" onClick={onCancel}>
+              Cancel
+            </button>
+          ) : (
+            <button type="button" className="btn-glass flex-1 py-2.5 text-sm" onClick={onCreateNewGame}>
+              Create a New Game
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

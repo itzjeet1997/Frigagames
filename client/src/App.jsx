@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArenaView } from "./components/ArenaView";
 import { HomeView } from "./components/HomeView";
 import { LobbyView } from "./components/LobbyView";
-import { InviteModal, SoundModal } from "./components/Modals";
+import { InviteModal, SoundModal, HostRoomPromptModal } from "./components/Modals";
 import { PodiumView } from "./components/PodiumView";
 import { AVATAR_IDS } from "./lib/avatars";
 import { CANVAS_H, CANVAS_W, DrawingBoard, renderActionsToCanvas } from "./lib/canvas";
@@ -11,6 +11,41 @@ import { sound } from "./lib/sound";
 import { getWatermarkSvg } from "./lib/watermarks";
 
 const ALBUM_KEY = "friga_album";
+const HOSTED_ROOM_KEY = "friga_hosted_rooms";
+
+function readHostedRooms() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HOSTED_ROOM_KEY) || "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function readHostedRoom(gameId) {
+  if (!gameId) return null;
+  const entry = readHostedRooms()[gameId];
+  return entry && entry.roomCode && entry.token ? entry : null;
+}
+
+function saveHostedRoom(gameId, entry, matchRoomCode = "") {
+  try {
+    const map = readHostedRooms();
+    if (entry && gameId) {
+      map[gameId] = entry;
+    } else {
+      if (gameId && map[gameId] && (!matchRoomCode || map[gameId].roomCode === matchRoomCode)) {
+        delete map[gameId];
+      }
+      if (matchRoomCode) {
+        Object.keys(map).forEach((gid) => {
+          if (map[gid]?.roomCode === matchRoomCode) delete map[gid];
+        });
+      }
+    }
+    localStorage.setItem(HOSTED_ROOM_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
 
 function loadAlbum() {
   try {
@@ -55,6 +90,7 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [soundOpen, setSoundOpen] = useState(false);
+  const [hostPrompt, setHostPrompt] = useState(null);
   const [lanOrigin, setLanOrigin] = useState(() => window.location.origin);
   const [albumItems, setAlbumItems] = useState(loadAlbum);
 
@@ -352,6 +388,13 @@ export default function App() {
               packCatalog: msg.packCatalog || catalogsRef.current.packCatalog,
               oddCategories: msg.oddCategories || catalogsRef.current.oddCategories,
             };
+            const selfPlayer = (msg.players || []).find((p) => p.id === msg.youId);
+            if (selfPlayer?.isHost) {
+              const tok = localStorage.getItem(`friga_token_${msg.roomCode}`) || "";
+              if (tok) saveHostedRoom(msg.gameId, { roomCode: msg.roomCode, gameId: msg.gameId, token: tok });
+            } else {
+              saveHostedRoom(msg.gameId, null, msg.roomCode);
+            }
             setRoomState(enrichedState);
             const g = msg.game || {};
             if (g.phase === "lobby") {
@@ -478,7 +521,12 @@ export default function App() {
             saveToAlbum(msg.gallery || []);
             setPodiumData({ rankings: msg.rankings || [], gallery: msg.gallery || [], awards: msg.awards || [] });
             break;
-          case "kicked":
+          case "kicked": {
+            const endedCode = sessionRef.current.roomCode;
+            if (endedCode) {
+              saveHostedRoom(null, null, endedCode);
+              localStorage.removeItem(`friga_token_${endedCode}`);
+            }
             manualLeaveRef.current = true;
             sessionRef.current.roomCode = "";
             setLoadingMessage("");
@@ -486,6 +534,7 @@ export default function App() {
             setHomeError(msg.reason || "This game has ended.");
             toast(msg.reason || "This game has ended.");
             break;
+          }
         }
       });
 
@@ -532,6 +581,16 @@ export default function App() {
   }, [roomState?.roomCode, lanOrigin]);
 
   const leaveRoom = useCallback(() => {
+    const code = sessionRef.current.roomCode;
+    const gid = roomState?.gameId || selectedHomeGame;
+    const selfIsHost = Boolean(roomState?.players?.find((p) => p.id === roomState.youId)?.isHost);
+    if (selfIsHost && code) {
+      const tok = localStorage.getItem(`friga_token_${code}`) || "";
+      if (tok) saveHostedRoom(gid, { roomCode: code, gameId: gid, token: tok });
+    } else if (code) {
+      localStorage.removeItem(`friga_token_${code}`);
+      saveHostedRoom(gid, null, code);
+    }
     manualLeaveRef.current = true;
     lastTurnKeyRef.current = "";
     sessionRef.current = { roomCode: "", isSpectator: false, isAudience: false };
@@ -543,7 +602,67 @@ export default function App() {
     url.searchParams.delete("room");
     url.searchParams.delete("mode");
     window.history.replaceState({}, "", url.toString());
-  }, [sendWs]);
+  }, [sendWs, roomState, selectedHomeGame]);
+
+  const checkRoomStatus = useCallback(async (code, token) => {
+    try {
+      const resp = await fetch(
+        `/api/room_status?code=${encodeURIComponent(code)}`,
+        {
+          headers: token ? { "X-Friga-Token": token } : {},
+          cache: "no-store",
+        }
+      );
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch (_) {
+      return null;
+    }
+  }, []);
+
+  const handleCreateRoomRequest = useCallback(async () => {
+    const hosted = readHostedRoom(selectedHomeGame);
+    if (hosted && hosted.roomCode && hosted.token) {
+      const info = await checkRoomStatus(hosted.roomCode, hosted.token);
+      if (info && info.exists && info.isHostSeat && !info.hostConnected && info.secondsLeft > 0) {
+        setHostPrompt({
+          variant: "host_same_game",
+          roomCode: info.roomCode,
+          gameId: info.gameId,
+          gameName: info.gameName || "Your Game",
+          secondsLeft: info.secondsLeft,
+        });
+        return;
+      }
+      saveHostedRoom(selectedHomeGame, null, hosted.roomCode);
+      localStorage.removeItem(`friga_token_${hosted.roomCode}`);
+    }
+    connectAndJoin({ create: true });
+  }, [selectedHomeGame, checkRoomStatus, connectAndJoin]);
+
+  const handleJoinRoomRequest = useCallback(
+    async ({ audience }) => {
+      const code = roomCodeInput.trim().toUpperCase();
+      if (!audience && code.length >= 3) {
+        const tok = localStorage.getItem(`friga_token_${code}`) || "";
+        if (tok) {
+          const info = await checkRoomStatus(code, tok);
+          if (info && info.exists && info.isHostSeat && !info.hostConnected && info.secondsLeft > 0) {
+            setHostPrompt({
+              variant: "join_as_host",
+              roomCode: info.roomCode,
+              gameId: info.gameId,
+              gameName: info.gameName || "Hosted Game",
+              secondsLeft: info.secondsLeft,
+            });
+            return;
+          }
+        }
+      }
+      connectAndJoin({ create: false, audience });
+    },
+    [roomCodeInput, checkRoomStatus, connectAndJoin]
+  );
 
   // Guard accidental mobile Back swipe & tab close while inside an active room
   useEffect(() => {
@@ -640,7 +759,7 @@ export default function App() {
 
       {reconnecting && (
         <div className="fixed top-0 inset-x-0 z-50 text-center py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-rose-500 shadow-lg">
-          ⚡ Connection dropped — reconnecting to your gathering...
+          ⚡ Connection dropped — reconnecting to Room {sessionRef.current.roomCode || ""}...
         </div>
       )}
 
@@ -677,8 +796,8 @@ export default function App() {
             setInviteOpen(true);
             sound.playModal();
           }}
-          onCreateRoom={() => connectAndJoin({ create: true })}
-          onJoinRoom={({ audience }) => connectAndJoin({ create: false, audience })}
+          onCreateRoom={handleCreateRoomRequest}
+          onJoinRoom={handleJoinRoomRequest}
           albumItems={albumItems}
           onClearAlbum={() => {
             localStorage.removeItem(ALBUM_KEY);
@@ -765,6 +884,23 @@ export default function App() {
         onClose={() => setSoundOpen(false)}
         audioPrefs={audioPrefs}
         setAudioPrefs={setAudioPrefs}
+      />
+      <HostRoomPromptModal
+        prompt={hostPrompt}
+        onEnterOldGame={() => {
+          const targetCode = hostPrompt?.roomCode;
+          setHostPrompt(null);
+          if (targetCode) connectAndJoin({ create: false, reconnectRoom: targetCode });
+        }}
+        onCreateNewGame={() => {
+          const oldCode = hostPrompt?.roomCode;
+          const oldGame = hostPrompt?.gameId || selectedHomeGame;
+          if (oldCode) localStorage.removeItem(`friga_token_${oldCode}`);
+          saveHostedRoom(oldGame, null, oldCode || "");
+          setHostPrompt(null);
+          connectAndJoin({ create: true });
+        }}
+        onCancel={() => setHostPrompt(null)}
       />
     </div>
   );

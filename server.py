@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Dict, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from friga.room_manager import RoomManager
 from friga.words import get_pack_catalog
@@ -291,6 +291,44 @@ async def handle_connection(
 
     if path == "/healthz":
         await send_http_response(writer, "200 OK", "application/json", b'{"ok":true}')
+        return
+
+    if path == "/api/room_status":
+        qs = parse_qs(parsed.query)
+        code = (qs.get("code", [""])[0] or "").strip().upper()
+        token = headers.get("x-friga-token", "").strip() or (qs.get("token", [""])[0] or "").strip()
+        room = room_manager.get_room(code) if code else None
+        if not room:
+            await send_http_response(
+                writer,
+                "200 OK",
+                "application/json; charset=utf-8",
+                b'{"exists":false}',
+                extra_headers={"Cache-Control": "no-store"},
+            )
+            return
+        existing = room.find_by_token(token) if token else None
+        is_host_seat = bool(existing and existing.is_host)
+        host_left = room.get_host_grace_left()
+        empty_left = room.get_empty_grace_left()
+        seconds_left = min(host_left, empty_left) if empty_left is not None else host_left
+        body = json.dumps({
+            "exists": True,
+            "roomCode": room.code,
+            "gameId": room.game_id,
+            "gameName": getattr(room.game, "display_name", "FrigaGames"),
+            "playerCount": len(room.connected_players()),
+            "isHostSeat": is_host_seat,
+            "hostConnected": bool(existing and existing.connected) if is_host_seat else False,
+            "secondsLeft": seconds_left,
+        }).encode("utf-8")
+        await send_http_response(
+            writer,
+            "200 OK",
+            "application/json; charset=utf-8",
+            body,
+            extra_headers={"Cache-Control": "no-store"},
+        )
         return
 
     if path == "/api/info":

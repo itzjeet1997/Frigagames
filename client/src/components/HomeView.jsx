@@ -118,7 +118,7 @@ export function HomeView({
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
-                    if (roomCodeInput.trim().length >= 3) onJoinRoom({ audience: false });
+                    if (modeTab === "join" && roomCodeInput.trim().length >= 3) onJoinRoom({ audience: false });
                     else onCreateRoom();
                   }
                 }}

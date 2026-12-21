@@ -8,7 +8,7 @@ import secrets
 import socket
 import struct
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from server import handle_connection, room_manager
 
@@ -117,9 +117,10 @@ class MiniWsClient:
         await asyncio.wait_for(self.srv_task, timeout=2.0)
 
 
-async def http_get(path: str) -> bytes:
+async def http_get(path: str, headers: Optional[Dict[str, str]] = None) -> bytes:
     (reader, writer), srv_task = await make_connected_pair()
-    writer.write(f"GET {path} HTTP/1.1\r\nHost: localhost:8765\r\nConnection: close\r\n\r\n".encode())
+    extra = "".join(f"{k}: {v}\r\n" for k, v in (headers or {}).items())
+    writer.write(f"GET {path} HTTP/1.1\r\nHost: localhost:8765\r\n{extra}Connection: close\r\n\r\n".encode())
     await writer.drain()
     data = await reader.read()
     writer.close()
@@ -164,6 +165,8 @@ async def run_tests() -> None:
     await c2.send_json({"type": "join_room", "create": False, "roomCode": room_code, "name": "Bob", "avatar": "panda"})
     j2 = await c2.recv_until("session_joined")
     p2_id = j2["playerId"]
+    join_notice = await c1.recv_until("system_notice", predicate=lambda m: "joined Sketch Roulette via" in m.get("message", ""))
+    assert f"Bob joined Sketch Roulette via {room_code}" in join_notice["message"]
     await c2.recv_state(lambda m: len(m["players"]) == 2)
     await c1.recv_state(lambda m: len(m["players"]) == 2)
 
@@ -646,6 +649,65 @@ async def run_tests() -> None:
     assert b"X-Frame-Options: SAMEORIGIN" in h_resp
     assert b"Content-Security-Policy:" in h_resp
     assert b"Content-Encoding: gzip" in h_resp
+
+    # 9. Verify 10s empty-room termination, /api/room_status Host Re-Entry, and Chat label copy
+    from friga.room_manager import EMPTY_ROOM_SECONDS
+    assert EMPTY_ROOM_SECONDS == 10.0
+
+    lh1 = await MiniWsClient.connect()
+    await lh1.send_json({"type": "join_room", "create": True, "name": "HostOne", "avatar": "fox", "gameId": "blitz_quiz"})
+    j_lh1 = await lh1.recv_until("session_joined")
+    lh_code = j_lh1["roomCode"]
+    lh_tok = j_lh1["playerToken"]
+
+    lh2 = await MiniWsClient.connect()
+    await lh2.send_json({"type": "join_room", "create": False, "roomCode": lh_code, "name": "GuestOne", "avatar": "cat"})
+    await lh2.recv_until("session_joined")
+    await lh1.recv_state(lambda m: len(m["players"]) == 2)
+
+    # Reject host transfer to an Audience/Crowd member
+    aud_xfer = await MiniWsClient.connect()
+    await aud_xfer.send_json({"type": "join_room", "create": False, "roomCode": j_it["roomCode"], "name": "AudGuest", "avatar": "frog", "audience": True})
+    j_aud = await aud_xfer.recv_until("session_joined")
+    await ink_test.send_json({"type": "transfer_host", "targetId": j_aud["playerId"]})
+    await asyncio.sleep(0.05)
+    assert room_manager.get_room(j_it["roomCode"]).players[j_aud["playerId"]].is_host is False, "Audience must never become Host"
+    await aud_xfer.close()
+
+    # Host leaves -> room stays open for 60s and /api/room_status (header token, no-store) detects disconnected Host seat
+    await lh1.send_json({"type": "leave_room"})
+    await lh1.close()
+    await asyncio.sleep(0.05)
+    st_raw = await http_get(f"/api/room_status?code={lh_code}", headers={"X-Friga-Token": lh_tok})
+    st_head, st_body = st_raw.split(b"\r\n\r\n", 1)
+    assert b"Cache-Control: no-store" in st_head
+    st_json = json.loads(st_body.decode("utf-8"))
+    assert st_json["exists"] is True
+    assert st_json["isHostSeat"] is True
+    assert st_json["hostConnected"] is False
+    assert st_json["secondsLeft"] > 0
+
+    # Non-host player leaving does not close room if Host returns, AND Host Enter Old Game reclaims Host
+    lh1_re = await MiniWsClient.connect()
+    await lh1_re.send_json({"type": "join_room", "create": False, "roomCode": lh_code, "name": "HostOne", "avatar": "fox", "token": lh_tok})
+    await lh1_re.recv_until("session_joined")
+    await lh2.send_json({"type": "leave_room"})
+    await lh2.close()
+    await asyncio.sleep(0.05)
+    assert room_manager.get_room(lh_code) is not None, "Room must remain alive as long as Host is inside"
+
+    # Now Host (last person) leaves -> empty room terminates cleanly after empty_grace_seconds (10s default)
+    lh_room = room_manager.get_room(lh_code)
+    assert lh_room is not None
+    lh_room.empty_grace_seconds = 0.2
+    await lh1_re.send_json({"type": "leave_room"})
+    await lh1_re.close()
+    await asyncio.sleep(0.35)
+    assert room_manager.get_room(lh_code) is None, "Room must close once empty timer expires"
+
+    # Ensure UI uses 'Chat' instead of 'Just Chat'
+    assert "just chat" not in (root_dir / "client" / "src" / "components" / "LobbyView.jsx").read_text().lower()
+    assert "just chat" not in (root_dir / "public" / "index.html").read_text().lower()
 
     for cli, _, _ in b_clients:
         await cli.close()

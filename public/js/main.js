@@ -24,6 +24,134 @@ const GAME_META = {
 
 const QUICK_PHRASES = ["So close! 😱", "Genius! 🧠", "Haha 😂", "Plot twist! 🤯", "No way! 🙅", "Hurry! ⏰"];
 const ALBUM_STORAGE_KEY = "friga_album";
+const HOSTED_ROOM_KEY = "friga_hosted_rooms";
+let _hostPromptTick = null;
+
+function readHostedRooms() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HOSTED_ROOM_KEY) || "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function readHostedRoom(gameId) {
+  if (!gameId) return null;
+  const entry = readHostedRooms()[gameId];
+  return entry && entry.roomCode && entry.token ? entry : null;
+}
+
+function saveHostedRoom(gameId, entry, matchRoomCode = "") {
+  try {
+    const map = readHostedRooms();
+    if (entry && gameId) {
+      map[gameId] = entry;
+    } else {
+      if (gameId && map[gameId] && (!matchRoomCode || map[gameId].roomCode === matchRoomCode)) {
+        delete map[gameId];
+      }
+      if (matchRoomCode) {
+        Object.keys(map).forEach((gid) => {
+          if (map[gid]?.roomCode === matchRoomCode) delete map[gid];
+        });
+      }
+    }
+    localStorage.setItem(HOSTED_ROOM_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+async function fetchRoomStatus(code, token) {
+  try {
+    const r = await fetch(`/api/room_status?code=${encodeURIComponent(code)}`, {
+      headers: token ? { "X-Friga-Token": token } : {},
+      cache: "no-store",
+    });
+    return r.ok ? await r.json() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function openHostPromptModal({ variant, roomCode, gameName, secondsLeft, onEnterOld, onSecondary }) {
+  const modal = $("modal-host-prompt");
+  if (!modal) return;
+  clearInterval(_hostPromptTick);
+  const isJoin = variant === "join_as_host";
+  let secs = Math.max(0, Number(secondsLeft) || 0);
+  const syncBody = () => {
+    $("host-prompt-body").textContent = secs > 0
+      ? `You left ${gameName} (Room ${roomCode}). It stays open for ${secs}s before closing automatically.`
+      : `You left ${gameName} (Room ${roomCode}). Its return window is nearly up!`;
+  };
+  $("host-prompt-title").textContent = isJoin ? `Enter Hosted Room ${roomCode}?` : `Old ${gameName} Room Open`;
+  syncBody();
+  _hostPromptTick = setInterval(() => {
+    secs = Math.max(0, secs - 1);
+    syncBody();
+    if (secs <= 0) clearInterval(_hostPromptTick);
+  }, 1000);
+  const enterBtn = $("btn-enter-old-game");
+  enterBtn.textContent = `Enter Old Game (${roomCode})`;
+  const secBtn = $("btn-host-prompt-secondary");
+  secBtn.textContent = isJoin ? "Cancel" : "Create a New Game";
+  const closeModal = () => {
+    clearInterval(_hostPromptTick);
+    modal.classList.add("hidden");
+  };
+  enterBtn.onclick = () => { closeModal(); onEnterOld(); };
+  secBtn.onclick = () => { closeModal(); onSecondary(); };
+  $("btn-close-host-prompt").onclick = closeModal;
+  modal.classList.remove("hidden");
+}
+
+async function handleCreateRoomRequest() {
+  const curGame = state.selectedHomeGame || "ink_rush";
+  const hosted = readHostedRoom(curGame);
+  if (hosted && hosted.roomCode && hosted.token) {
+    const info = await fetchRoomStatus(hosted.roomCode, hosted.token);
+    if (info && info.exists && info.isHostSeat && !info.hostConnected && info.secondsLeft > 0) {
+      openHostPromptModal({
+        variant: "host_same_game",
+        roomCode: info.roomCode,
+        gameName: info.gameName || "Your Game",
+        secondsLeft: info.secondsLeft,
+        onEnterOld: () => connectAndJoin({ create: false, reconnectRoom: info.roomCode }),
+        onSecondary: () => {
+          localStorage.removeItem(getTokenKey(info.roomCode));
+          saveHostedRoom(curGame, null, info.roomCode);
+          connectAndJoin({ create: true });
+        },
+      });
+      return;
+    }
+    localStorage.removeItem(getTokenKey(hosted.roomCode));
+    saveHostedRoom(curGame, null, hosted.roomCode);
+  }
+  connectAndJoin({ create: true });
+}
+
+async function handleJoinRoomRequest({ audience = false } = {}) {
+  const code = $("input-room-code").value.trim().toUpperCase();
+  if (!audience && code.length >= 3) {
+    const tok = localStorage.getItem(getTokenKey(code)) || "";
+    if (tok) {
+      const info = await fetchRoomStatus(code, tok);
+      if (info && info.exists && info.isHostSeat && !info.hostConnected && info.secondsLeft > 0) {
+        openHostPromptModal({
+          variant: "join_as_host",
+          roomCode: info.roomCode,
+          gameName: info.gameName || "Hosted Game",
+          secondsLeft: info.secondsLeft,
+          onEnterOld: () => connectAndJoin({ create: false, reconnectRoom: info.roomCode }),
+          onSecondary: () => {},
+        });
+        return;
+      }
+    }
+  }
+  connectAndJoin({ create: false, audience });
+}
 
 const state = {
   ws: null,
@@ -340,19 +468,36 @@ async function fetchServerInfo() {
   } catch (_) {}
 }
 
+function leaveCurrentRoomToHome() {
+  const curCode = state.roomCode;
+  const you = getYou();
+  const gid = state.gameId || state.selectedHomeGame;
+  if (you && you.isHost && curCode) {
+    const tok = localStorage.getItem(getTokenKey(curCode)) || "";
+    if (tok) saveHostedRoom(gid, { roomCode: curCode, gameId: gid, token: tok });
+  } else if (curCode) {
+    localStorage.removeItem(getTokenKey(curCode));
+    saveHostedRoom(gid, null, curCode);
+  }
+  state.manualLeave = true;
+  state.lastInkTurnKey = "";
+  state.isSpectator = false;
+  state.isAudience = false;
+  state.paused = false;
+  if (state.roomCode) sendWs({ type: "leave_room" });
+  state.roomCode = "";
+  if (state.ws) try { state.ws.close(); } catch (_) {}
+  const url = new URL(window.location.href);
+  url.searchParams.delete("room");
+  url.searchParams.delete("mode");
+  window.history.replaceState({}, "", url.toString());
+  showView("home");
+}
+
 function initLogosAndTheme() {
   const goHome = () => {
-    if (state.roomCode) {
-      state.manualLeave = true;
-      sendWs({ type: "leave_room" });
-      state.roomCode = "";
-      if (state.ws) try { state.ws.close(); } catch (_) {}
-      const url = new URL(window.location.href);
-      url.searchParams.delete("room");
-      url.searchParams.delete("mode");
-      window.history.replaceState({}, "", url.toString());
-    }
-    showView("home");
+    if (state.roomCode) leaveCurrentRoomToHome();
+    else showView("home");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   $("home-logo-slot").innerHTML = renderFrigaLogo(false);
@@ -429,10 +574,10 @@ function initHome() {
     }
   }
 
-  $("btn-create-room").addEventListener("click", () => connectAndJoin({ create: true }));
-  $("btn-join-room").addEventListener("click", () => connectAndJoin({ create: false }));
+  $("btn-create-room").addEventListener("click", handleCreateRoomRequest);
+  $("btn-join-room").addEventListener("click", () => handleJoinRoomRequest({ audience: false }));
   const audBtn = $("btn-join-audience");
-  if (audBtn) audBtn.addEventListener("click", () => connectAndJoin({ create: false, audience: true }));
+  if (audBtn) audBtn.addEventListener("click", () => handleJoinRoomRequest({ audience: true }));
   const clrAlbumBtn = $("btn-clear-album");
   if (clrAlbumBtn) {
     clrAlbumBtn.addEventListener("click", () => {
@@ -443,12 +588,14 @@ function initHome() {
   }
   renderHomeAlbum();
   $("input-room-code").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") connectAndJoin({ create: false });
+    if (e.key === "Enter") handleJoinRoomRequest({ audience: false });
   });
   nameInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
+      const joinOpen = $("acc-join")?.open;
       const hasCode = $("input-room-code").value.trim().length >= 3;
-      connectAndJoin({ create: !hasCode });
+      if (joinOpen && hasCode) handleJoinRoomRequest({ audience: false });
+      else handleCreateRoomRequest();
     }
   });
 }
@@ -479,7 +626,7 @@ function connectAndJoin({ create, spectator = false, audience = false, reconnect
   state.manualLeave = false;
 
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  setLoadingOverlay(create ? "Creating gathering..." : `Joining room ${code}...`);
+  setLoadingOverlay(create ? "Creating game room..." : `Joining room ${code}...`);
   const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
   state.ws = ws;
 
@@ -572,6 +719,13 @@ function handleServerMessage(msg) {
       if (Array.isArray(msg.packCatalog)) state.packCatalog = msg.packCatalog;
       if (Array.isArray(msg.oddCategories)) state.oddCategories = msg.oddCategories;
       state.game = msg.game || {};
+      const selfPlayer = state.players.find((p) => p.id === state.youId);
+      if (selfPlayer && selfPlayer.isHost) {
+        const tok = localStorage.getItem(getTokenKey(state.roomCode)) || "";
+        if (tok) saveHostedRoom(state.gameId, { roomCode: state.roomCode, gameId: state.gameId, token: tok });
+      } else {
+        saveHostedRoom(state.gameId, null, state.roomCode);
+      }
       renderState();
       break;
     }
@@ -686,6 +840,11 @@ function handleServerMessage(msg) {
       break;
     }
     case "kicked": {
+      const ended = state.roomCode;
+      if (ended) {
+        saveHostedRoom(null, null, ended);
+        localStorage.removeItem(getTokenKey(ended));
+      }
       setLoadingOverlay("");
       state.manualLeave = true;
       state.roomCode = "";
@@ -815,7 +974,7 @@ function renderLobby() {
     if (isHost && p.id !== state.youId) {
       const actions = document.createElement("div");
       actions.className = "player-row-actions";
-      if (p.connected) {
+      if (p.connected && !p.isAudience) {
         const makeHost = document.createElement("button");
         makeHost.className = "btn btn-glass btn-xs";
         makeHost.title = `Transfer host to ${p.name}`;
@@ -981,7 +1140,7 @@ function renderArena() {
       delta.textContent = `+${p.roundPoints}`;
       scoreCol.appendChild(delta);
     }
-    if (you && you.isHost && p.id !== state.youId && p.connected) {
+    if (you && you.isHost && p.id !== state.youId && p.connected && !p.isAudience) {
       const hostBtn = document.createElement("button");
       hostBtn.className = "btn btn-ghost btn-xs";
       hostBtn.title = `Transfer host to ${p.name}`;
@@ -1731,21 +1890,7 @@ function initControls() {
     sendWs({ type: "start_game" });
   });
 
-  const leaveRoom = () => {
-    state.manualLeave = true;
-    state.lastInkTurnKey = "";
-    state.isSpectator = false;
-    state.isAudience = false;
-    state.paused = false;
-    if (state.roomCode) sendWs({ type: "leave_room" });
-    state.roomCode = "";
-    if (state.ws) try { state.ws.close(); } catch (_) {}
-    const url = new URL(window.location.href);
-    url.searchParams.delete("room");
-    url.searchParams.delete("mode");
-    window.history.replaceState({}, "", url.toString());
-    showView("home");
-  };
+  const leaveRoom = leaveCurrentRoomToHome;
 
   $("btn-leave-lobby").addEventListener("click", leaveRoom);
   $("btn-podium-leave").addEventListener("click", leaveRoom);

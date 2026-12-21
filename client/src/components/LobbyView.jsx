@@ -92,7 +92,7 @@ export function LobbyView({
                   </div>
                   {isHost && p.id !== roomState.youId && (
                     <div className="flex items-center gap-1 shrink-0">
-                      {p.connected && (
+                      {p.connected && !p.isAudience && (
                         <button
                           type="button"
                           className={`btn-glass px-2 py-1 text-[11px] ${armedAction === `host:${p.id}` ? "border-amber-500 bg-amber-500/20 text-amber-600" : ""}`}
@@ -134,7 +134,7 @@ export function LobbyView({
           </section>
 
           <section className="glass-card p-4 flex flex-col gap-2.5">
-            <h3 className="font-bold text-sm">Just Chat</h3>
+            <h3 className="font-bold text-sm">Chat</h3>
             <div className="max-h-40 overflow-y-auto flex flex-col gap-1.5 text-xs">
               {chatLog.map((m, idx) => (
                 <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-subtle)]">
