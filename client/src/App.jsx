@@ -1,0 +1,561 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArenaView } from "./components/ArenaView";
+import { HomeView } from "./components/HomeView";
+import { LobbyView } from "./components/LobbyView";
+import { InviteModal, SoundModal } from "./components/Modals";
+import { PodiumView } from "./components/PodiumView";
+import { AVATAR_IDS } from "./lib/avatars";
+import { CANVAS_H, CANVAS_W, DrawingBoard, renderActionsToCanvas } from "./lib/canvas";
+import { launchConfetti } from "./lib/confetti";
+import { sound } from "./lib/sound";
+import { getWatermarkSvg } from "./lib/watermarks";
+
+const ALBUM_KEY = "friga_album";
+
+function loadAlbum() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ALBUM_KEY) || "[]");
+    return Array.isArray(raw) ? raw : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+export default function App() {
+  const [name, setName] = useState(() => localStorage.getItem("friga_name") || "");
+  const [selectedAvatar, setSelectedAvatar] = useState(() => {
+    const saved = localStorage.getItem("friga_avatar");
+    return AVATAR_IDS.includes(saved) ? saved : "fox";
+  });
+  const [selectedHomeGame, setSelectedHomeGame] = useState("ink_rush");
+  const [roomCodeInput, setRoomCodeInput] = useState(() => {
+    const p = new URLSearchParams(window.location.search);
+    return (p.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  });
+  const [theme, setTheme] = useState(() => localStorage.getItem("friga_theme") || "light");
+  const [audioPrefs, setAudioPrefs] = useState({
+    muted: sound.muted,
+    volume: sound.volume,
+    pack: sound.pack,
+    uiClicks: sound.uiClicks,
+    speechEnabled: sound.speechEnabled,
+  });
+
+  const [roomState, setRoomState] = useState(null);
+  const [secretWord, setSecretWord] = useState("");
+  const [chatLog, setChatLog] = useState([]);
+  const [closeGuess, setCloseGuess] = useState("");
+  const [wordChoices, setWordChoices] = useState([]);
+  const [turnEndInfo, setTurnEndInfo] = useState(null);
+  const [reactions, setReactions] = useState([]);
+  const [podiumData, setPodiumData] = useState({ rankings: [], gallery: [], awards: [] });
+  const [homeError, setHomeError] = useState("");
+  const [reconnecting, setReconnecting] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [soundOpen, setSoundOpen] = useState(false);
+  const [lanOrigin, setLanOrigin] = useState(() => window.location.origin);
+  const [albumItems, setAlbumItems] = useState(loadAlbum);
+
+  const wsRef = useRef(null);
+  const manualLeaveRef = useRef(false);
+  const reconnectTimerRef = useRef(null);
+  const canvasRef = useRef(null);
+  const boardRef = useRef(null);
+  const wakeLockRef = useRef(null);
+  const sessionRef = useRef({ roomCode: "", isSpectator: false, isAudience: false });
+  const lastTurnKeyRef = useRef("");
+  const lastMoleSpeakerRef = useRef("");
+  const lastSpokenKeyRef = useRef("");
+
+  const toast = useCallback((text) => {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, text }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 2600);
+  }, []);
+
+  const sendWs = useCallback((payload) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  // Theme & responsive viewport root sizing
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("friga_theme", theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#070a17" : "#f5f7ff");
+  }, [theme]);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      const vw = window.innerWidth || 1024;
+      const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight || 768;
+      if (vh) document.documentElement.style.setProperty("--app-vh", `${Math.round(vh)}px`);
+      const minDim = Math.min(vw, vh);
+      const ratio = vw / Math.max(1, vh);
+      const basePx = Math.max(13.2, Math.min(17.5, 11.4 + minDim * 0.0042 + (ratio > 1.3 ? 0.6 : 0)));
+      document.documentElement.style.setProperty("--fluid-font", `${basePx.toFixed(2)}px`);
+    };
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    window.visualViewport?.addEventListener("resize", syncViewport);
+    return () => {
+      window.removeEventListener("resize", syncViewport);
+      window.visualViewport?.removeEventListener("resize", syncViewport);
+    };
+  }, []);
+
+  // Fetch LAN IP info once
+  useEffect(() => {
+    fetch("/api/info")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (info?.lanOrigin) setLanOrigin(info.lanOrigin);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Global click sound
+  useEffect(() => {
+    const onDocClick = (e) => {
+      const btn = e.target?.closest?.("button, summary");
+      if (btn) sound.playClick();
+    };
+    document.addEventListener("click", onDocClick);
+    return () => document.removeEventListener("click", onDocClick);
+  }, []);
+
+  // Initialize DrawingBoard whenever the Ink Rush canvas mounts
+  const phase = roomState?.game?.phase || "lobby";
+  const inArena = Boolean(roomState && phase !== "lobby" && phase !== "podium");
+  useEffect(() => {
+    if (inArena && roomState?.gameId === "ink_rush" && canvasRef.current && !boardRef.current) {
+      boardRef.current = new DrawingBoard(
+        canvasRef.current,
+        (evt) => {
+          if (evt.type === "draw_fill") sound.playFill();
+          sendWs(evt);
+        },
+        (hex) => toast(`Picked color ${hex}`)
+      );
+    }
+    if (!inArena || roomState?.gameId !== "ink_rush") {
+      boardRef.current = null;
+    }
+  }, [inArena, roomState?.gameId, sendWs, toast]);
+
+  // Screen Wake Lock during active rooms
+  useEffect(() => {
+    if (!roomState) return;
+    navigator.wakeLock?.request?.("screen").then((wl) => { wakeLockRef.current = wl; }).catch(() => {});
+    return () => {
+      wakeLockRef.current?.release?.().catch(() => {});
+      wakeLockRef.current = null;
+    };
+  }, [Boolean(roomState)]);
+
+  const saveToAlbum = useCallback((gallery) => {
+    if (!Array.isArray(gallery) || !gallery.length) return;
+    try {
+      const cur = loadAlbum();
+      const cvs = document.createElement("canvas");
+      cvs.width = CANVAS_W;
+      cvs.height = CANVAS_H;
+      gallery.slice(-4).forEach((it) => {
+        if (!it?.actions?.length) return;
+        renderActionsToCanvas(cvs, it.actions);
+        cur.unshift({ word: it.word || "Sketch", drawerName: it.drawerName || "Player", dataUrl: cvs.toDataURL("image/png") });
+      });
+      const next = cur.slice(0, 12);
+      localStorage.setItem(ALBUM_KEY, JSON.stringify(next));
+      setAlbumItems(next);
+    } catch (_) {}
+  }, []);
+
+  const connectAndJoin = useCallback(
+    ({ create, spectator = false, audience = false, reconnectRoom = "" }) => {
+      setHomeError("");
+      const cleanName = name.trim() || "Player";
+      localStorage.setItem("friga_name", cleanName);
+      localStorage.setItem("friga_avatar", selectedAvatar);
+
+      const code = (reconnectRoom || roomCodeInput).trim().toUpperCase();
+      if (!create && code.length < 3) {
+        setHomeError("Enter the 4-character room code from your friend.");
+        return;
+      }
+
+      if (wsRef.current) {
+        manualLeaveRef.current = true;
+        try { wsRef.current.close(); } catch (_) {}
+      }
+      manualLeaveRef.current = false;
+
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      wsRef.current = ws;
+      let ka = null;
+
+      ws.addEventListener("open", () => {
+        setReconnecting(false);
+        const token = !create && !spectator && !audience && code ? localStorage.getItem(`friga_token_${code}`) || "" : "";
+        sendWs({
+          type: "join_room",
+          create,
+          spectator,
+          audience,
+          roomCode: code,
+          name: cleanName,
+          avatar: selectedAvatar,
+          token,
+          gameId: selectedHomeGame || "ink_rush",
+        });
+        clearInterval(ka);
+        ka = setInterval(() => sendWs({ type: "ping" }), 20000);
+      });
+
+      ws.addEventListener("message", (evt) => {
+        let msg;
+        try { msg = JSON.parse(evt.data); } catch (_) { return; }
+
+        switch (msg.type) {
+          case "join_error":
+            setHomeError(msg.message || "Could not join room.");
+            manualLeaveRef.current = true;
+            setRoomState(null);
+            break;
+          case "session_joined": {
+            sessionRef.current = {
+              roomCode: msg.roomCode,
+              youId: msg.playerId,
+              isSpectator: Boolean(msg.isSpectator),
+              isAudience: Boolean(msg.isAudience),
+            };
+            if (!msg.isSpectator && msg.playerToken) {
+              localStorage.setItem(`friga_token_${msg.roomCode}`, msg.playerToken);
+            }
+            const url = new URL(window.location.href);
+            url.searchParams.set("room", msg.roomCode);
+            if (msg.isSpectator) url.searchParams.set("mode", "tv");
+            else if (msg.isAudience) url.searchParams.set("mode", "audience");
+            window.history.replaceState({}, "", url.toString());
+            if (!msg.reconnected) sound.playJoin();
+            break;
+          }
+          case "room_state": {
+            setRoomState(msg);
+            const g = msg.game || {};
+            if (g.phase === "lobby") {
+              setSecretWord("");
+              setTurnEndInfo(null);
+            } else if (g.phase === "choosing") {
+              const tk = `${g.currentRound}:${g.drawerId}`;
+              if (lastTurnKeyRef.current !== tk) {
+                lastTurnKeyRef.current = tk;
+                boardRef.current?.clearLocal();
+              }
+            } else if (g.phase === "knockoff_draw" || g.phase === "relay_draw") {
+              const tk = `${g.phase}:${g.currentRound}:${g.relayActiveId || ""}`;
+              if (lastTurnKeyRef.current !== tk) {
+                lastTurnKeyRef.current = tk;
+                boardRef.current?.clearLocal();
+              }
+            }
+            if (msg.gameId === "hidden_mole") {
+              if (g.phase === "clue_turn" && g.activeSpeakerId === msg.youId && lastMoleSpeakerRef.current !== msg.youId) {
+                sound.playTurnAlert();
+                navigator.vibrate?.(20);
+              }
+              lastMoleSpeakerRef.current = g.phase === "clue_turn" ? g.activeSpeakerId || "" : "";
+              if (g.phase === "discussion") {
+                const key = `mole_disc:${g.currentRound}`;
+                if (lastSpokenKeyRef.current !== key) {
+                  lastSpokenKeyRef.current = key;
+                  sound.speakPrompt("Debate time! Who is the Decoy?");
+                }
+              }
+            } else if (msg.gameId === "thats_odd" && g.phase === "answering" && g.prompt) {
+              const key = `odd:${g.currentRound}:${g.prompt}`;
+              if (lastSpokenKeyRef.current !== key) {
+                lastSpokenKeyRef.current = key;
+                sound.speakPrompt(g.prompt);
+              }
+            } else if (msg.gameId === "blitz_quiz" && g.phase === "question" && g.questionKind === "tf" && g.prompt) {
+              const key = `blitz:${g.currentRound}:${g.prompt}`;
+              if (lastSpokenKeyRef.current !== key) {
+                lastSpokenKeyRef.current = key;
+                sound.speakPrompt(g.prompt);
+              }
+            }
+            break;
+          }
+          case "game_started":
+            sound.playStart();
+            setChatLog([]);
+            setTurnEndInfo(null);
+            boardRef.current?.clearLocal();
+            break;
+          case "word_choices":
+            boardRef.current?.clearLocal();
+            setWordChoices(msg.choices || []);
+            break;
+          case "secret_word":
+            setSecretWord(msg.word || "");
+            break;
+          case "hint_update":
+            setRoomState((prev) => (prev ? { ...prev, game: { ...prev.game, maskedWord: msg.maskedWord } } : prev));
+            break;
+          case "timer_tick":
+            setRoomState((prev) => {
+              if (!prev) return prev;
+              const tickPhases = [
+                "drawing", "knockoff_draw", "knockoff_vote", "relay_draw", "relay_guess",
+                "answering", "voting", "clue_turn", "discussion", "mole_vote", "question", "playing",
+              ];
+              if (tickPhases.includes(prev.game?.phase) && !prev.paused && msg.timeLeft > 0 && msg.timeLeft <= 10) {
+                sound.playTick(msg.timeLeft);
+              }
+              return { ...prev, game: { ...prev.game, timeLeft: msg.timeLeft } };
+            });
+            break;
+          case "draw_stroke":
+            boardRef.current?.applyRemoteStroke(msg);
+            break;
+          case "draw_fill":
+            boardRef.current?.applyRemoteFill(msg);
+            break;
+          case "draw_clear":
+            boardRef.current?.clearLocal();
+            break;
+          case "canvas_replay":
+            boardRef.current?.replay(msg.actions || []);
+            break;
+          case "chat_message":
+            setChatLog((prev) => [...prev.slice(-80), msg]);
+            break;
+          case "player_guessed":
+            sound.playGuessed(msg.playerId === sessionRef.current?.youId);
+            if (msg.playerName) {
+              setChatLog((prev) => [...prev.slice(-80), { isSystem: true, kind: "guessed", text: `✅ ${msg.playerName} guessed it! (+${msg.points})` }]);
+            }
+            launchConfetti(28);
+            break;
+          case "close_guess":
+            sound.playClose();
+            setCloseGuess(`⚡ "${msg.guess}" is super close!`);
+            setTimeout(() => setCloseGuess(""), 2600);
+            break;
+          case "system_notice":
+            setChatLog((prev) => [...prev.slice(-80), { isSystem: true, text: msg.message }]);
+            if (["join", "leave", "warn", "info"].includes(msg.tone) && msg.message) {
+              toast(msg.message);
+            }
+            break;
+          case "reaction": {
+            const rid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            setReactions((prev) => [...prev, { id: rid, emoji: msg.emoji, left: 12 + Math.random() * 76 }]);
+            setTimeout(() => setReactions((prev) => prev.filter((r) => r.id !== rid)), 1850);
+            break;
+          }
+          case "turn_ended":
+            sound.playTurnEnd();
+            setSecretWord(msg.word || "");
+            setTurnEndInfo(msg);
+            break;
+          case "match_finished":
+            sound.playVictory();
+            navigator.vibrate?.([24, 40, 24]);
+            launchConfetti(85);
+            saveToAlbum(msg.gallery || []);
+            setPodiumData({ rankings: msg.rankings || [], gallery: msg.gallery || [], awards: msg.awards || [] });
+            break;
+          case "kicked":
+            manualLeaveRef.current = true;
+            sessionRef.current.roomCode = "";
+            setRoomState(null);
+            toast(msg.reason || "Removed from room.");
+            break;
+        }
+      });
+
+      ws.addEventListener("close", () => {
+        clearInterval(ka);
+        if (!manualLeaveRef.current && sessionRef.current.roomCode) {
+          setReconnecting(true);
+          clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = setTimeout(() => {
+            connectAndJoin({
+              create: false,
+              spectator: sessionRef.current.isSpectator,
+              audience: sessionRef.current.isAudience,
+              reconnectRoom: sessionRef.current.roomCode,
+            });
+          }, 1500);
+        }
+      });
+    },
+    [name, selectedAvatar, roomCodeInput, selectedHomeGame, sendWs, saveToAlbum, toast]
+  );
+
+  // Auto-join TV or Audience if URL parameters exist on first load
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const r = (params.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const m = params.get("mode") || "";
+    if (r && m === "tv") connectAndJoin({ create: false, spectator: true, reconnectRoom: r });
+    else if (r && m === "audience") connectAndJoin({ create: false, audience: true, reconnectRoom: r });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const shareUrl = useMemo(() => {
+    if (!roomState?.roomCode) return "";
+    const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    const base = isLocal && lanOrigin ? lanOrigin : window.location.origin;
+    return `${base}/?room=${encodeURIComponent(roomState.roomCode)}`;
+  }, [roomState?.roomCode, lanOrigin]);
+
+  const leaveRoom = () => {
+    manualLeaveRef.current = true;
+    lastTurnKeyRef.current = "";
+    sessionRef.current = { roomCode: "", isSpectator: false, isAudience: false };
+    sendWs({ type: "leave_room" });
+    try { wsRef.current?.close(); } catch (_) {}
+    setRoomState(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("room");
+    url.searchParams.delete("mode");
+    window.history.replaceState({}, "", url.toString());
+  };
+
+  const activeWmKey = roomState ? roomState.gameId : selectedHomeGame;
+  const isHost = Boolean(roomState?.players?.find((p) => p.id === roomState.youId)?.isHost);
+
+  return (
+    <div className="relative min-h-[100dvh]">
+      <div className="liquid-aurora" aria-hidden="true">
+        <div className="liquid-orb liquid-orb-1" />
+        <div className="liquid-orb liquid-orb-2" />
+        <div className="liquid-orb liquid-orb-3" />
+      </div>
+      <div
+        className="watermark-layer"
+        aria-hidden="true"
+        dangerouslySetInnerHTML={{ __html: getWatermarkSvg(activeWmKey) }}
+      />
+      <canvas id="confetti-canvas" className="fixed inset-0 pointer-events-none z-50 hidden" aria-hidden="true" />
+
+      {reconnecting && (
+        <div className="fixed top-0 inset-x-0 z-50 text-center py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-rose-500 shadow-lg">
+          ⚡ Connection dropped — reconnecting to your gathering...
+        </div>
+      )}
+
+      <div className="fixed top-3.5 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none">
+        {toasts.map((t) => (
+          <div key={t.id} className="glass-card px-4 py-2 rounded-full text-xs font-bold shadow-xl">
+            {t.text}
+          </div>
+        ))}
+      </div>
+
+      {!roomState ? (
+        <HomeView
+          name={name}
+          setName={setName}
+          selectedAvatar={selectedAvatar}
+          setSelectedAvatar={setSelectedAvatar}
+          selectedGame={selectedHomeGame}
+          onSelectGame={setSelectedHomeGame}
+          roomCodeInput={roomCodeInput}
+          setRoomCodeInput={setRoomCodeInput}
+          homeError={homeError}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+          muted={audioPrefs.muted || audioPrefs.volume <= 0.01}
+          onOpenSound={() => setSoundOpen(true)}
+          onCreateRoom={() => connectAndJoin({ create: true })}
+          onJoinRoom={({ audience }) => connectAndJoin({ create: false, audience })}
+          albumItems={albumItems}
+          onClearAlbum={() => {
+            localStorage.removeItem(ALBUM_KEY);
+            setAlbumItems([]);
+            toast("Saved album cleared");
+          }}
+        />
+      ) : phase === "lobby" ? (
+        <LobbyView
+          roomState={roomState}
+          chatLog={chatLog}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+          muted={audioPrefs.muted || audioPrefs.volume <= 0.01}
+          onOpenSound={() => setSoundOpen(true)}
+          onOpenInvite={() => {
+            setInviteOpen(true);
+            sound.playModal();
+          }}
+          onCopyShareLink={async () => {
+            try {
+              await navigator.clipboard.writeText(shareUrl);
+              toast("Invite link copied!");
+            } catch (_) {
+              setInviteOpen(true);
+            }
+          }}
+          onLeave={leaveRoom}
+          sendWs={sendWs}
+          onUpdateSettings={(patch) => sendWs({ type: "update_settings", ...roomState.settings, ...patch })}
+        />
+      ) : phase === "podium" ? (
+        <PodiumView
+          roomState={roomState}
+          podiumData={podiumData}
+          isHost={isHost}
+          onPlayAgain={() => sendWs({ type: "play_again" })}
+          onLeave={leaveRoom}
+          onToast={toast}
+        />
+      ) : (
+        <ArenaView
+          roomState={roomState}
+          secretWord={secretWord}
+          chatLog={chatLog}
+          closeGuess={closeGuess}
+          shareUrl={shareUrl}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+          muted={audioPrefs.muted || audioPrefs.volume <= 0.01}
+          onOpenSound={() => setSoundOpen(true)}
+          onOpenInvite={() => {
+            setInviteOpen(true);
+            sound.playModal();
+          }}
+          canvasRef={canvasRef}
+          boardRef={boardRef}
+          wordChoices={wordChoices}
+          turnEndInfo={turnEndInfo}
+          reactions={reactions}
+          onClearChoices={() => setWordChoices([])}
+          onLeave={leaveRoom}
+          onToast={toast}
+          sendWs={sendWs}
+        />
+      )}
+
+      <InviteModal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        roomCode={roomState?.roomCode}
+        shareUrl={shareUrl}
+        onToast={toast}
+      />
+      <SoundModal
+        open={soundOpen}
+        onClose={() => setSoundOpen(false)}
+        audioPrefs={audioPrefs}
+        setAudioPrefs={setAudioPrefs}
+      />
+    </div>
+  );
+}

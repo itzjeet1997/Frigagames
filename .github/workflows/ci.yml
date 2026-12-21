@@ -1,0 +1,28 @@
+name: Friga CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Friga End-to-End Smoke Tests
+        run: python3 tests_smoke.py
+      - name: Verify HTML/JS DOM ID Parity
+        run: |
+          python3 -c '
+          import re, pathlib
+          html = pathlib.Path("public/index.html").read_text()
+          js = pathlib.Path("public/js/main.js").read_text()
+          missing = set(re.findall(r"\$\(\"([^\"]+)\"\)", js)) - set(re.findall(r"id=\"([^\"]+)\"", html))
+          print("Missing IDs:", missing)
+          assert not missing
+          '

@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#f5f7ff" />
+  <meta name="description" content="FrigaGames — Five zero-setup local & cloud party games built for couches, cafés, and loud living rooms. One link, no logins." />
+  <meta property="og:title" content="FrigaGames — Turn Any Room Into Game Night" />
+  <meta property="og:description" content="5 original browser party games (Sketch Roulette, That's Odd, House of Decoy, Blind Matrix & Blitz Gambit). Drop one link and play together!" />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='6' y1='6' x2='58' y2='58' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%236366f1'/%3E%3Cstop offset='.55' stop-color='%23ec4899'/%3E%3Cstop offset='1' stop-color='%23f59e0b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='4' y='4' width='56' height='56' rx='18' fill='url(%23g)'/%3E%3Cpath d='M22 44V22c0-2.2 1.8-4 4-4h14M22 31h13' stroke='%23fff' stroke-width='5.5' stroke-linecap='round'/%3E%3Ccircle cx='44' cy='39' r='5' fill='%23fde047'/%3E%3C/svg%3E" />
+  <title>FrigaGames — Turn Any Room Into Game Night</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Ambient gradient orbs + dynamic per-game graphical watermark -->
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+  <div id="watermark-layer" class="watermark-layer" aria-hidden="true"></div>
+  <canvas id="confetti-canvas" class="confetti-canvas hidden" aria-hidden="true"></canvas>
+
+  <!-- Toast notifications & Reconnecting banner -->
+  <div id="reconnect-banner" class="reconnect-banner hidden">⚡ Connection dropped — reconnecting to your gathering...</div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- ================= HOME / JOIN VIEW ================= -->
+  <main id="view-home" class="view active">
+    <div class="home-shell">
+      <div class="home-top-actions">
+        <div id="home-logo-slot"></div>
+        <div class="home-top-btns">
+          <button id="btn-sound-home" class="btn btn-icon btn-sm" title="Sound Settings">🔊</button>
+          <button id="btn-theme-home" class="btn btn-glass btn-sm theme-toggle-btn" title="Switch Light / Dark Theme">🌙 Dark</button>
+        </div>
+      </div>
+
+      <header class="brand-header">
+        <div class="brand-pill">✨ Friends Gathering • Local Wi-Fi &amp; Browser Play</div>
+        <h1 class="brand-hook">Turn any room into game night.</h1>
+        <p class="brand-subtitle">
+          Five original party games built for couches, cafés, and loud living rooms. No logins, no downloads — drop one link and let the laughs begin.
+        </p>
+      </header>
+
+      <div class="home-grid">
+        <!-- Profile Glass Card -->
+        <section class="glass-card profile-card">
+          <div class="card-eyebrow">1. Choose Your Critter</div>
+          <div class="profile-preview">
+            <div id="home-avatar-preview" class="avatar-hero"></div>
+            <div class="input-group">
+              <label for="input-name">Your Name</label>
+              <input id="input-name" type="text" maxlength="18" placeholder="Enter nickname..." autocomplete="nickname" />
+            </div>
+          </div>
+
+          <details id="acc-avatars" class="glass-accordion" open>
+            <summary>Change Animated Mascot</summary>
+            <div class="accordion-body">
+              <div id="avatar-grid" class="avatar-grid"></div>
+            </div>
+          </details>
+        </section>
+
+        <!-- Actions & Game Selector Card -->
+        <section class="glass-card actions-card">
+          <div class="card-eyebrow">2. Pick a Game or Join Friends</div>
+
+          <div id="home-game-selector" class="game-selector">
+            <button type="button" class="game-option selected" data-game="ink_rush">
+              <div class="game-option-icon">🎨</div>
+              <div class="game-option-info">
+                <div class="game-option-title">Sketch Roulette <span class="badge-live">2+ Players</span></div>
+                <div class="game-option-desc">Draw fast, shout faster — rapid-fire sketching &amp; guessing.</div>
+              </div>
+            </button>
+            <button type="button" class="game-option" data-game="thats_odd">
+              <div class="game-option-icon">⚡</div>
+              <div class="game-option-info">
+                <div class="game-option-title">That's Odd <span class="badge-live">2+ Players</span></div>
+                <div class="game-option-desc">5 categories. Obvious answers lose — weirdly relevant answers win big.</div>
+              </div>
+            </button>
+            <button type="button" class="game-option" data-game="hidden_mole">
+              <div class="game-option-icon">🕵️</div>
+              <div class="game-option-info">
+                <div class="game-option-title">House of Decoy <span class="badge-live">3+ Players</span></div>
+                <div class="game-option-desc">Everyone has the secret word except one bluffer inside the house. Expose the decoy!</div>
+              </div>
+            </button>
+            <button type="button" class="game-option" data-game="signal_grid">
+              <div class="game-option-icon">📡</div>
+              <div class="game-option-info">
+                <div class="game-option-title">Blind Matrix <span class="badge-live">2+ / 4+</span></div>
+                <div class="game-option-desc">One 5×5 word board, razor-sharp one-word clues, zero room for error.</div>
+              </div>
+            </button>
+            <button type="button" class="game-option" data-game="blitz_quiz">
+              <div class="game-option-icon">🧠</div>
+              <div class="game-option-info">
+                <div class="game-option-title">Blitz Gambit <span class="badge-live">2+ Players</span></div>
+                <div class="game-option-desc">Emoji riddles, True or False twists, and speed-streak multipliers.</div>
+              </div>
+            </button>
+          </div>
+
+          <button id="btn-create-room" class="btn btn-primary btn-lg">
+            <span>Host New Gathering</span>
+            <span class="btn-arrow">→</span>
+          </button>
+
+          <details id="acc-join" class="glass-accordion">
+            <summary>Join a Friend's Room Code</summary>
+            <div class="accordion-body">
+              <div class="join-row">
+                <input id="input-room-code" type="text" maxlength="6" placeholder="CODE" autocapitalize="characters" autocomplete="off" />
+                <button id="btn-join-room" class="btn btn-glass">Join</button>
+              </div>
+              <button id="btn-join-audience" class="btn btn-ghost btn-xs full-width" type="button" style="margin-top:8px;">🎟️ Join as Crowd / Audience (Vote &amp; React)</button>
+            </div>
+          </details>
+
+          <details id="acc-album" class="glass-accordion hidden">
+            <summary>🖼️ Past Sketches Album (<span id="home-album-count">0</span>)</summary>
+            <div class="accordion-body">
+              <div id="home-album-grid" class="home-album-grid"></div>
+              <button id="btn-clear-album" class="btn btn-ghost btn-xs full-width" type="button" style="margin-top:8px;">Clear Saved Album</button>
+            </div>
+          </details>
+          <p id="home-error" class="error-text hidden"></p>
+        </section>
+      </div>
+
+      <footer class="home-footer">
+        <span>📱 iOS &amp; Android Ready</span>
+        <span>•</span>
+        <span>📶 Local Wi-Fi &amp; Cloud</span>
+        <span>•</span>
+        <span>🔓 100% Free &amp; Open Source</span>
+      </footer>
+    </div>
+  </main>
+
+  <!-- ================= LOBBY VIEW ================= -->
+  <section id="view-lobby" class="view">
+    <header class="top-bar glass-bar">
+      <div class="top-bar-left">
+        <div id="lobby-logo-slot"></div>
+        <button id="btn-lobby-copy" class="room-pill" title="Tap to copy room link">
+          <span class="room-pill-label">ROOM</span>
+          <strong id="lobby-room-code">----</strong>
+        </button>
+      </div>
+      <div class="top-bar-right">
+        <button id="btn-lobby-invite" class="btn btn-accent btn-sm">📲 Invite &amp; QR</button>
+        <button id="btn-theme-lobby" class="btn btn-icon btn-sm theme-toggle-btn" title="Switch Theme">🌙</button>
+        <button id="btn-mute-lobby" class="btn btn-icon btn-sm" title="Toggle Sound">🔊</button>
+        <button id="btn-leave-lobby" class="btn btn-ghost btn-sm">Leave</button>
+      </div>
+    </header>
+
+    <div class="lobby-grid">
+      <div class="lobby-left">
+        <section class="glass-card panel-players">
+          <div class="panel-header">
+            <h2>Players <span id="lobby-player-count" class="count-pill">0</span></h2>
+            <span id="lobby-min-note" class="hint-sub">2+ to start</span>
+          </div>
+          <ul id="lobby-players-list" class="players-list"></ul>
+          <div id="bot-controls-row" class="bot-controls-row hidden">
+            <button id="btn-add-bot" class="btn btn-glass btn-xs" type="button">🤖 Add Practice Bot</button>
+            <button id="btn-clear-bots" class="btn btn-ghost btn-xs hidden" type="button">Clear Bots</button>
+          </div>
+        </section>
+
+        <section class="glass-card panel-lobby-chat">
+          <div class="panel-header">
+            <h3>Gathering Chat</h3>
+          </div>
+          <div id="lobby-chat-log" class="chat-log"></div>
+          <form id="lobby-chat-form" class="chat-form">
+            <input id="lobby-chat-input" type="text" maxlength="120" placeholder="Say hi to the room..." autocomplete="off" />
+            <button type="submit" class="btn btn-glass btn-sm">Send</button>
+          </form>
+        </section>
+
+        <section id="lobby-night-card" class="glass-card panel-night-board hidden">
+          <div class="panel-header compact">
+            <h3>🌙 Game Night Tally</h3>
+          </div>
+          <div id="lobby-night-list" class="night-board-list"></div>
+        </section>
+      </div>
+
+      <section class="glass-card panel-settings">
+        <div class="panel-header">
+          <div class="lobby-game-hero">
+            <span id="lobby-game-badge" class="game-world-badge">🎨 Sketch Roulette</span>
+            <h2 id="lobby-game-title">Sketch Roulette Lobby</h2>
+            <p id="settings-role-note" class="hint-sub">Host controls the rules</p>
+            <div id="lobby-modifiers-bar" class="modifiers-pill-row hidden"></div>
+          </div>
+        </div>
+
+        <div id="dynamic-settings-container" class="settings-form"></div>
+
+        <div class="lobby-cta">
+          <button id="btn-start-game" class="btn btn-primary btn-lg full-width">Start Game →</button>
+          <p id="start-helper-text" class="hint-sub center-text"></p>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ================= ACTIVE ARENA VIEW ================= -->
+  <section id="view-arena" class="view">
+    <header class="arena-hud glass-bar">
+      <div class="hud-left">
+        <button id="btn-mobile-players" class="btn btn-glass btn-sm mobile-only">👥 <span id="hud-player-count">0</span></button>
+        <span id="arena-game-pill" class="game-world-pill hide-xs">🎨 Sketch Roulette</span>
+        <div class="round-badge" id="hud-round">R1/3</div>
+        <div class="timer-pill" id="hud-timer">80s</div>
+      </div>
+
+      <div class="hud-center">
+        <div id="hud-word-label" class="word-status-label">SKETCH ROULETTE</div>
+        <div id="hud-word-tiles" class="word-tiles"></div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-pause-toggle" class="btn btn-glass btn-sm hidden" title="Pause / Resume Clock">⏸️</button>
+        <button id="btn-extend-clock" class="btn btn-glass btn-sm hidden" title="Add +15 Seconds">+15s</button>
+        <button id="btn-skip-turn" class="btn btn-ghost btn-sm" title="Skip or Vote Skip">⏭️ Skip</button>
+        <button id="btn-arena-invite" class="btn btn-glass btn-sm hide-xs" title="Invite Friends">📲</button>
+        <button id="btn-theme-arena" class="btn btn-icon btn-sm theme-toggle-btn" title="Switch Theme">🌙</button>
+        <button id="btn-mute-arena" class="btn btn-icon btn-sm" title="Toggle Sound">🔊</button>
+      </div>
+    </header>
+
+    <div id="tv-pin-banner" class="tv-pin-banner hidden"></div>
+    <div id="arena-modifiers-bar" class="modifiers-pill-row arena-mod-strip hidden"></div>
+
+    <div class="arena-layout">
+      <!-- Players Leaderboard -->
+      <aside id="arena-players-panel" class="glass-card arena-players">
+        <div class="panel-header compact">
+          <h3>Players</h3>
+          <button id="btn-close-players" class="btn btn-icon btn-xs mobile-only">✕</button>
+        </div>
+        <ul id="arena-players-list" class="players-list compact"></ul>
+      </aside>
+
+      <!-- Center Stage (Switches cleanly between Ink Rush canvas & the other 3 games!) -->
+      <div class="arena-stage">
+        <!-- Ink Rush Stage -->
+        <div id="ink-rush-stage" class="ink-rush-stage">
+          <div id="ink-canvas-frame" class="canvas-frame glass-card">
+            <canvas id="draw-canvas" width="900" height="600"></canvas>
+            <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
+            <div id="stage-overlay" class="stage-overlay hidden">
+              <div id="overlay-content" class="overlay-card glass-card"></div>
+            </div>
+          </div>
+
+          <div id="ink-knockoff-bar" class="glass-card knockoff-lock-bar hidden"></div>
+          <div id="ink-special-stage" class="multi-game-stage hidden"></div>
+
+          <!-- Always-visible slim 1-row quick dock (zero scroll on any device) -->
+          <div id="ink-quick-dock" class="glass-card ink-quick-dock hidden">
+            <button id="btn-toggle-brush-tray" class="btn btn-glass btn-sm quick-brush-trigger" type="button" title="Open Pen, Brush Sizes & Color Palette">
+              <span id="quick-brush-swatch" class="quick-brush-swatch"></span>
+              <span id="quick-brush-icon">✏️</span>
+              <span id="quick-brush-label">Tools &amp; Colors</span>
+              <span class="quick-caret">▾</span>
+            </button>
+            <div class="quick-dock-actions">
+              <button id="btn-zoom-canvas" class="tool-btn" type="button" title="Toggle 2x Zoom">🔍</button>
+              <button id="btn-undo" class="tool-btn" type="button" title="Undo">↩️</button>
+              <button id="btn-clear" class="tool-btn danger" type="button" title="Clear Canvas (tap twice)">🗑️</button>
+            </div>
+          </div>
+
+          <!-- Translucent 1-tap expandable Studio Popover -->
+          <div id="drawer-popover" class="drawer-popover hidden" role="dialog" aria-label="Ink Tools &amp; Colors">
+            <div id="drawer-toolbar" class="drawer-toolbar glass-card">
+              <div class="studio-header">
+                <div class="studio-preview-chip">
+                  <span id="studio-preview-dot" class="quick-brush-swatch"></span>
+                  <span id="studio-preview-text">Pen • Medium</span>
+                </div>
+                <button id="btn-close-brush-tray" class="btn btn-primary btn-xs" type="button">Done ✓</button>
+              </div>
+              <div class="studio-tools-grid">
+                <button class="tool-btn studio-tool active" data-tool="pen" type="button" title="Pen"><span>✏️</span><small>Pen</small></button>
+                <button class="tool-btn studio-tool" data-tool="fill" type="button" title="Fill Bucket"><span>🪣</span><small>Fill</small></button>
+                <button class="tool-btn studio-tool" data-tool="eyedropper" type="button" title="Eyedropper"><span>🧪</span><small>Pick</small></button>
+                <button class="tool-btn studio-tool" data-tool="eraser" type="button" title="Eraser"><span>🧽</span><small>Erase</small></button>
+                <button id="btn-tool-pan" class="tool-btn studio-tool hidden" data-tool="pan" type="button" title="Pan Zoomed View"><span>✋</span><small>Pan</small></button>
+              </div>
+              <div class="size-buttons studio-sizes-grid">
+                <button class="size-btn" data-size="4" type="button" title="Small"><span class="dot dot-s"></span></button>
+                <button class="size-btn active" data-size="8" type="button" title="Medium"><span class="dot dot-m"></span></button>
+                <button class="size-btn" data-size="16" type="button" title="Large"><span class="dot dot-l"></span></button>
+                <button class="size-btn" data-size="28" type="button" title="Extra Large"><span class="dot dot-xl"></span></button>
+              </div>
+              <div id="palette-bar" class="palette-bar"></div>
+            </div>
+          </div>
+
+          <div id="reaction-bar" class="glass-bar reaction-bar">
+            <span class="reaction-label">React:</span>
+            <button class="react-btn" data-emoji="🔥">🔥</button>
+            <button class="react-btn" data-emoji="😂">😂</button>
+            <button class="react-btn" data-emoji="👏">👏</button>
+            <button class="react-btn" data-emoji="❤️">❤️</button>
+            <button class="react-btn" data-emoji="🤯">🤯</button>
+            <button class="react-btn" data-emoji="❓">❓</button>
+          </div>
+        </div>
+
+        <!-- Stage for That's Odd / Hidden Mole / Signal Grid -->
+        <div id="multi-game-stage" class="multi-game-stage hidden"></div>
+      </div>
+
+      <!-- Chat / Guess Feed -->
+      <aside class="glass-card arena-chat">
+        <div id="arena-chat-log" class="chat-log"></div>
+        <div id="close-guess-banner" class="close-guess-banner hidden"></div>
+        <div id="quick-chat-bar" class="quick-chat-bar"></div>
+        <form id="arena-chat-form" class="chat-form">
+          <input id="arena-chat-input" type="text" maxlength="120" placeholder="Type your guess..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+          <button type="submit" class="btn btn-primary btn-sm">Send</button>
+        </form>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ================= PODIUM & GALLERY VIEW ================= -->
+  <section id="view-podium" class="view">
+    <div class="podium-shell">
+      <header class="podium-header">
+        <div class="brand-pill">🏆 Match Complete</div>
+        <h1 id="podium-title">Final Standings</h1>
+        <p id="podium-subtitle" class="hint-sub"></p>
+      </header>
+
+      <div id="podium-cards" class="podium-cards"></div>
+
+      <section id="awards-section" class="glass-card awards-card hidden">
+        <h3>🏅 Night's Highlights</h3>
+        <div id="podium-awards" class="awards-grid"></div>
+      </section>
+
+      <section class="glass-card podium-standings-card">
+        <h3>Full Leaderboard</h3>
+        <ul id="podium-full-list" class="players-list"></ul>
+      </section>
+
+      <section id="gallery-section" class="glass-card gallery-card hidden">
+        <div class="panel-header">
+          <div>
+            <h3>🖼️ Tonight's Sketch Gallery</h3>
+            <p class="hint-sub">Tap Save PNG to keep your friends' artwork</p>
+          </div>
+        </div>
+        <div id="gallery-grid" class="gallery-grid"></div>
+      </section>
+
+      <div class="podium-actions">
+        <button id="btn-play-again" class="btn btn-primary btn-lg">Play Again in Lobby 🔁</button>
+        <button id="btn-podium-leave" class="btn btn-glass btn-lg">Exit to FrigaGames Hub</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= INVITE & QR MODAL ================= -->
+  <div id="modal-invite" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="glass-card modal-card">
+      <div class="modal-header">
+        <h2>Invite Friends</h2>
+        <button id="btn-close-invite" class="btn btn-icon btn-sm">✕</button>
+      </div>
+      <p class="hint-sub">Friends on the same Wi-Fi (or cloud link) can scan this QR code with their phone camera:</p>
+      <div id="qr-container" class="qr-box"></div>
+      <div class="invite-code-big">Room Code: <strong id="modal-room-code">----</strong></div>
+      <div class="invite-url-box">
+        <input id="invite-url-input" type="text" readonly />
+      </div>
+      <p id="invite-lan-note" class="hint-sub"></p>
+      <div class="modal-actions">
+        <button id="btn-copy-link" class="btn btn-primary">Copy Link</button>
+        <button id="btn-native-share" class="btn btn-glass hidden">Share...</button>
+      </div>
+      <button id="btn-open-tv" class="btn btn-glass btn-sm full-width" type="button">📺 Open TV / Big-Screen Display</button>
+    </div>
+  </div>
+
+  <!-- ================= SOUND MIXER MODAL ================= -->
+  <div id="modal-sound" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="glass-card modal-card">
+      <div class="modal-header">
+        <h2>Sound Effects</h2>
+        <button id="btn-close-sound" class="btn btn-icon btn-sm">✕</button>
+      </div>
+      <div class="setting-row">
+        <label for="chk-sound-mute">Mute All Audio</label>
+        <input id="chk-sound-mute" type="checkbox" />
+      </div>
+      <div class="setting-block">
+        <div class="setting-label-row">
+          <label for="range-sound-vol">Master Volume</label>
+          <span id="sound-vol-val" class="hint-sub">75%</span>
+        </div>
+        <input id="range-sound-vol" type="range" min="0" max="100" value="75" />
+      </div>
+      <div class="setting-row">
+        <label for="select-sound-pack">Sound Style</label>
+        <select id="select-sound-pack" class="glass-select">
+          <option value="arcade">Classic Arcade</option>
+          <option value="marimba">Warm Marimba</option>
+          <option value="minimal">Crisp Minimal</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label for="chk-ui-clicks">Button Clicks &amp; Clock Ticks</label>
+        <input id="chk-ui-clicks" type="checkbox" checked />
+      </div>
+      <div class="setting-row">
+        <label for="chk-voice-prompts">🗣️ Speak Game Prompts Aloud</label>
+        <input id="chk-voice-prompts" type="checkbox" />
+      </div>
+      <button id="btn-test-sound" class="btn btn-glass btn-sm full-width" type="button">🎵 Preview Sound</button>
+    </div>
+  </div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

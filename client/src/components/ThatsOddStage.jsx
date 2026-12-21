@@ -1,0 +1,178 @@
+import React, { useState } from "react";
+
+export function ThatsOddStage({ roomState, sendWs }) {
+  const [answer, setAnswer] = useState("");
+  const g = roomState.game || {};
+  const cat = g.category || {};
+  const players = roomState.players || [];
+  const activeCount = players.filter((p) => p.connected && !p.isAudience).length;
+  const totalV = Math.max(1, Number(g.totalVotes || 0));
+
+  return (
+    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3">
+      <div className="glass-card p-4 text-center flex flex-col items-center gap-1.5">
+        <span className="text-xs font-bold px-3 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+          {cat.emoji || "💡"} {cat.label || "Prompt"}
+        </span>
+        <h2 className="text-xl sm:text-2xl font-extrabold">{g.prompt || ""}</h2>
+      </div>
+
+      {g.phase === "answering" && (
+        <div className="glass-card p-5 text-center flex flex-col items-center gap-3">
+          {roomState.isSpectator || roomState.isAudience ? (
+            <>
+              <div className="text-3xl">{roomState.isAudience ? "🎟️" : "📺"}</div>
+              <h3 className="font-bold text-lg">
+                {g.submittedCount || 0}/{activeCount} answers locked in
+              </h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                {roomState.isAudience ? "Hang tight — you'll vote on their answers next!" : "Players are typing on their phones..."}
+              </p>
+            </>
+          ) : g.yourAnswer ? (
+            <>
+              <div className="text-3xl">✅</div>
+              <h3 className="font-bold text-lg">Locked in: &ldquo;{g.yourAnswer}&rdquo;</h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                Waiting for friends ({g.submittedCount || 0}/{activeCount} submitted)...
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-[var(--text-muted)]">
+                Type a relevant answer — obvious ones earn less, clever &amp; weird ones score big!
+              </p>
+              <form
+                className="flex w-full max-w-md gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!answer.trim()) return;
+                  sendWs({ type: "odd_submit_answer", text: answer.trim() });
+                  setAnswer("");
+                }}
+              >
+                <input
+                  className="friga-input"
+                  maxLength={64}
+                  placeholder="Your wildly relevant answer..."
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value)}
+                />
+                <button type="submit" className="btn-primary px-4 text-sm shrink-0">
+                  Lock Answer
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      )}
+
+      {(g.phase === "voting" || g.phase === "reveal") && (
+        <>
+          <div className="text-center text-xs font-bold text-[var(--text-muted)]">
+            {g.phase === "voting"
+              ? "Pick the most Out-of-the-Box relevant answer 🔥 (or flag off-topic ❌)"
+              : "Round Results — Common vs Out-of-the-Box!"}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {(g.cards || []).map((card) => {
+              const tierLabels = {
+                out_of_box: "🤯 Out-of-the-Box!",
+                unique: "✨ Creative & Unique",
+                common: "🐑 Common Mind",
+                offtopic: "❌ Off-Topic",
+              };
+              return (
+                <div
+                  key={card.id}
+                  className={`glass-card p-3.5 flex flex-col gap-2 border ${
+                    card.votedByYou
+                      ? "border-indigo-500 ring-2 ring-indigo-500/30"
+                      : card.tier === "out_of_box"
+                        ? "border-amber-400"
+                        : card.tier === "offtopic"
+                          ? "opacity-65"
+                          : ""
+                  }`}
+                >
+                  <div className="flex justify-between items-center text-xs font-bold text-[var(--text-muted)]">
+                    <span>{card.authorName || card.label}</span>
+                    {card.isCommon && <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600">🐑 Common</span>}
+                  </div>
+                  <div className="text-base font-extrabold">{card.text}</div>
+
+                  {g.phase === "voting" ? (
+                    roomState.isSpectator ? (
+                      <div className="text-xs text-[var(--text-muted)]">Voting on phones...</div>
+                    ) : card.isSelf ? (
+                      <div className="text-xs text-[var(--text-muted)]">Your submission</div>
+                    ) : (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          className={`${card.votedByYou ? "btn-primary" : "btn-glass"} flex-1 py-1.5 text-xs`}
+                          onClick={() => sendWs({ type: "odd_vote", targetId: card.id })}
+                        >
+                          {card.votedByYou ? "🔥 Voted!" : "🔥 Out-of-Box"}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-glass px-3 py-1.5 text-xs ${card.flaggedByYou ? "border-rose-500 text-rose-500" : ""}`}
+                          onClick={() => sendWs({ type: "odd_flag_offtopic", targetId: card.id })}
+                        >
+                          {card.flaggedByYou ? "❌ Flagged" : "❌ Off-Topic"}
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    <div className="flex justify-between items-center text-xs pt-1">
+                      <span className="text-[var(--text-muted)]">{tierLabels[card.tier] || ""}</span>
+                      <strong className="text-emerald-500 text-sm">+{card.points}</strong>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {g.phase === "reveal" && (g.cards || []).length > 0 && (
+            <div className="glass-card p-3.5 flex flex-col gap-2">
+              <h4 className="font-bold text-sm">📊 Crowd Vote Chart ({g.totalVotes || 0} votes)</h4>
+              {[...(g.cards || [])]
+                .sort((a, b) => (b.votes || 0) - (a.votes || 0))
+                .map((card) => {
+                  const pct = Math.round(((card.votes || 0) / totalV) * 100);
+                  return (
+                    <div key={card.id} className="grid grid-cols-[minmax(80px,1.2fr)_2fr_auto] items-center gap-2 text-xs">
+                      <span className="truncate font-semibold">
+                        {card.authorName || card.label}: &ldquo;{card.text}&rdquo;
+                      </span>
+                      <div className="h-3 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            card.tier === "out_of_box"
+                              ? "bg-gradient-to-r from-amber-400 to-pink-500"
+                              : "bg-gradient-to-r from-indigo-500 to-pink-500"
+                          }`}
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                      <span className="font-bold text-[var(--text-muted)]">
+                        {card.votes || 0} ({pct}%)
+                      </span>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+
+          {g.phase === "voting" && !g.doneVoting && !roomState.isSpectator && (
+            <button type="button" className="btn-glass self-center px-5 py-2 text-xs" onClick={() => sendWs({ type: "odd_done_voting" })}>
+              Skip / Done Voting →
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

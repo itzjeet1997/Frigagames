@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.git/
+.DS_Store
+tests_smoke.py
+client/node_modules/
+client/dist/

@@ -1,0 +1,153 @@
+import React, { useState } from "react";
+
+export function SignalGridStage({ roomState, sendWs }) {
+  const [shield, setShield] = useState(false);
+  const [clueWord, setClueWord] = useState("");
+  const [clueCount, setClueCount] = useState(2);
+  const [pendingIdx, setPendingIdx] = useState(null);
+
+  const g = roomState.game || {};
+  const blockedViewer = roomState.isSpectator || roomState.isAudience;
+  const isLead = g.yourRole === "lead" && !blockedViewer;
+  const isYourTurn = g.yourTeam === g.activeTeam && !blockedViewer;
+
+  const activePending = g.subphase === "guess" && isYourTurn ? pendingIdx : null;
+  const pendingTile = activePending !== null ? (g.tiles || [])[activePending] : null;
+
+  const tileColorCls = (color, revealed, isKeymap) => {
+    if (revealed) {
+      if (color === "red") return "bg-rose-500 text-white border-rose-600";
+      if (color === "blue") return "bg-blue-500 text-white border-blue-600";
+      if (color === "hazard") return "bg-slate-900 text-amber-300 border-amber-400";
+      return "bg-amber-200/80 text-slate-900 border-amber-400/70";
+    }
+    if (isKeymap) {
+      if (color === "red") return "border-rose-500 bg-rose-500/18";
+      if (color === "blue") return "border-blue-500 bg-blue-500/18";
+      if (color === "hazard") return "border-amber-500 bg-slate-900/25";
+    }
+    return "bg-[var(--surface-subtle)] border-[var(--glass-border)]";
+  };
+
+  return (
+    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-2.5">
+      <div className="glass-card p-3 flex items-center justify-between gap-2 flex-wrap text-xs font-bold">
+        <div className="flex gap-2 flex-wrap">
+          <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-500">🔴 Crimson: {g.redRemaining || 0} left</span>
+          {!g.coopMode ? (
+            <span className="px-2.5 py-1 rounded-full bg-blue-500/15 text-blue-500">🔵 Azure: {g.blueRemaining || 0} left</span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)]">⏳ Co-op Turns: {g.coopTurnsLeft || 0}</span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)]">
+            {blockedViewer
+              ? roomState.isAudience
+                ? "🎟️ Crowd Seat"
+                : "📺 TV Display"
+              : `${g.yourTeam === "red" ? "🔴" : "🔵"} ${isLead ? "Signal Lead" : "Operative"}`}
+          </span>
+          {isLead && (
+            <button type="button" className="btn-glass px-2.5 py-1 text-xs" onClick={() => setShield((s) => !s)}>
+              {shield ? "👁️ Show Map" : "🙈 Hide Map"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="glass-card p-3 flex items-center justify-between gap-2 flex-wrap">
+        {g.subphase === "clue" ? (
+          isLead && isYourTurn ? (
+            <form
+              className="flex w-full items-center gap-2 flex-wrap"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!clueWord.trim()) return;
+                sendWs({ type: "grid_give_clue", word: clueWord.trim(), count: clueCount });
+                setClueWord("");
+              }}
+            >
+              <input
+                className="friga-input flex-1 min-w-[140px] py-1.5 text-sm"
+                maxLength={20}
+                placeholder="1-word clue..."
+                value={clueWord}
+                onChange={(e) => setClueWord(e.target.value)}
+              />
+              <select className="friga-input w-auto py-1.5 text-sm" value={clueCount} onChange={(e) => setClueCount(Number(e.target.value))}>
+                {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+                  <option key={n} value={n}>
+                    {n === 0 ? "∞" : n}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" className="btn-primary px-4 py-2 text-xs">
+                Send Signal
+              </button>
+            </form>
+          ) : (
+            <div className="text-xs font-semibold text-[var(--text-muted)]">
+              Waiting for {g.activeTeam === "blue" ? "Azure" : "Crimson"} Signal Lead&apos;s clue...
+            </div>
+          )
+        ) : (
+          <>
+            <div className="text-sm font-extrabold">
+              {g.currentClue
+                ? `📡 Clue: ${(g.currentClue.word || "").toUpperCase()} — ${g.currentClue.count === 0 ? "∞" : g.currentClue.count}`
+                : "Tap matching tiles"}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-[var(--text-muted)]">
+                Guesses left: {g.guessesLeft > 20 ? "∞" : g.guessesLeft}
+              </span>
+              {!isLead && isYourTurn && (
+                <button type="button" className="btn-glass px-2.5 py-1 text-xs" onClick={() => sendWs({ type: "grid_end_turn" })}>
+                  End Turn
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {pendingTile && (
+        <div className="rounded-xl px-3 py-2 text-xs font-bold text-amber-600 bg-amber-500/15 border border-amber-500/40 text-center">
+          Tap &ldquo;{pendingTile.word}&rdquo; one more time to confirm reveal (protects against thumb slips)
+        </div>
+      )}
+
+      <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+        {(g.tiles || []).map((tile) => {
+          const isPending = activePending === tile.index && !tile.revealed;
+          const showKeymap = !tile.revealed && isLead && !shield;
+          const disabled = tile.revealed || g.subphase !== "guess" || isLead || !isYourTurn;
+
+          return (
+            <button
+              key={tile.index}
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                if (activePending === tile.index) {
+                  setPendingIdx(null);
+                  sendWs({ type: "grid_tap_tile", index: tile.index });
+                } else {
+                  setPendingIdx(tile.index);
+                }
+              }}
+              className={`min-h-[46px] sm:min-h-[60px] rounded-xl p-1 text-[10px] sm:text-xs font-extrabold uppercase tracking-tight border flex items-center justify-center text-center leading-tight transition ${tileColorCls(
+                tile.color,
+                tile.revealed,
+                showKeymap
+              )} ${isPending ? "ring-2 ring-amber-400 scale-105" : ""} ${!disabled ? "hover:scale-[1.03] cursor-pointer" : ""}`}
+            >
+              {isPending ? `CONFIRM\n${tile.word}` : tile.word}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

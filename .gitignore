@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+client/node_modules/
+client/dist/
+.env
+*.log
