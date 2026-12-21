@@ -4,10 +4,12 @@ import asyncio
 import math
 import random
 import re
+import secrets
 import time
+import unicodedata
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
-from friga.games.base import GamePlugin
+from friga.games.base import GamePlugin, clean_user_text
 from friga.games.ink_rush import levenshtein
 from friga.words import THATS_ODD_CATEGORIES, filter_family_text, get_thats_odd_categories
 
@@ -19,9 +21,11 @@ REVEAL_DURATION = 7
 
 
 def _norm_answer(text: str) -> str:
-    cleaned = re.sub(r"[^a-z0-9\s]", "", text.lower()).strip()
+    nfkd = unicodedata.normalize("NFKD", text)
+    ascii_ish = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    cleaned = re.sub(r"[^a-z0-9\s]", "", ascii_ish.lower()).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
-    if cleaned.endswith("s") and len(cleaned) > 4:
+    if cleaned.endswith("s") and len(cleaned) >= 4 and not cleaned.endswith(("ss", "us", "is")):
         cleaned = cleaned[:-1]
     return cleaned
 
@@ -34,8 +38,6 @@ def _answers_similar(a: str, b: str) -> bool:
         return True
     max_len = max(len(ca), len(cb))
     if max_len >= 6:
-        return levenshtein(ca, cb) <= 2
-    if max_len >= 4:
         return levenshtein(ca, cb) <= 1
     return False
 
@@ -59,6 +61,8 @@ class ThatsOddGame(GamePlugin):
 
         self.answers: Dict[str, Dict[str, Any]] = {}
         self.shuffled_order: List[str] = []
+        self.odd_card_map: Dict[str, str] = {}
+        self.odd_pid_to_card: Dict[str, str] = {}
         self.odd_votes: Dict[str, str] = {}
         self.offtopic_flags: Dict[str, Set[str]] = {}
         self.voters_done: Set[str] = set()
@@ -72,7 +76,8 @@ class ThatsOddGame(GamePlugin):
         return max(20, min(90, int(self.room.settings.get("odd_answer_time", 40))))
 
     async def cleanup(self) -> None:
-        if self._tick_task and not self._tick_task.done():
+        cur = asyncio.current_task()
+        if self._tick_task and not self._tick_task.done() and self._tick_task is not cur:
             self._tick_task.cancel()
             try:
                 await self._tick_task
@@ -81,33 +86,46 @@ class ThatsOddGame(GamePlugin):
         self._tick_task = None
 
     async def start(self) -> None:
-        await self.cleanup()
-        if len(self.room.connected_players()) < 2:
-            await self.room.broadcast({
-                "type": "system_notice",
-                "message": "Need at least 2 players to play That's Odd!",
-                "tone": "warn",
-            })
+        if self._starting:
             return
+        self._starting = True
+        try:
+            await self.cleanup()
+            if len(self.room.connected_players()) < 2:
+                await self.room.broadcast({
+                    "type": "system_notice",
+                    "message": "Need at least 2 players to play That's Odd!",
+                    "tone": "warn",
+                })
+                return
 
-        self.total_rounds = max(1, min(10, int(self.room.settings.get("odd_rounds", 5))))
-        self.current_round = 0
-        self.used_prompts.clear()
-        self.total_odd_votes.clear()
-        self.common_counts.clear()
-        for p in self.room.players.values():
-            p.score = 0
-            p.round_points = 0
-            p.guessed = False
+            self.phase = "answering"
+            self.clear_pause()
+            self.total_rounds = max(1, min(10, int(self.room.settings.get("odd_rounds", 5))))
+            self.current_round = 0
+            self.used_prompts.clear()
+            self.total_odd_votes.clear()
+            self.common_counts.clear()
+            for p in self.room.players.values():
+                p.score = 0
+                p.round_points = 0
+                p.guessed = False
+                p.streak = 0
 
-        await self.room.broadcast({"type": "game_started", "gameId": self.game_id})
-        await self._start_next_round()
-        self._tick_task = asyncio.create_task(self._ticker_loop())
+            await self.room.broadcast({"type": "game_started", "gameId": self.game_id})
+            await self._start_next_round()
+            self._tick_task = asyncio.create_task(self._ticker_loop())
+        finally:
+            self._starting = False
 
     async def reset_to_lobby(self) -> None:
         await self.cleanup()
         self.phase = "lobby"
+        self.clear_pause()
         self.answers.clear()
+        self.shuffled_order.clear()
+        self.odd_card_map.clear()
+        self.odd_pid_to_card.clear()
         self.odd_votes.clear()
         self.offtopic_flags.clear()
         self.voters_done.clear()
@@ -115,6 +133,7 @@ class ThatsOddGame(GamePlugin):
             p.score = 0
             p.round_points = 0
             p.guessed = False
+            p.streak = 0
         await self.room.broadcast_state()
 
     def _pick_prompt(self) -> None:
@@ -131,7 +150,8 @@ class ThatsOddGame(GamePlugin):
 
         if not candidates:
             self.used_prompts.clear()
-            for cid, cat in THATS_ODD_CATEGORIES.items():
+            for cid in valid_cats:
+                cat = THATS_ODD_CATEGORIES[cid]
                 for prompt in cat["prompts"]:  # type: ignore[index]
                     candidates.append((cid, str(cat["label"]), str(cat["emoji"]), str(prompt)))
 
@@ -147,8 +167,11 @@ class ThatsOddGame(GamePlugin):
 
         self.current_round += 1
         self.phase = "answering"
+        self.clear_pause()
         self.answers.clear()
         self.shuffled_order.clear()
+        self.odd_card_map.clear()
+        self.odd_pid_to_card.clear()
         self.odd_votes.clear()
         self.offtopic_flags.clear()
         self.voters_done.clear()
@@ -159,6 +182,12 @@ class ThatsOddGame(GamePlugin):
         self._pick_prompt()
         self.phase_end_ts = time.monotonic() + self._answer_time()
         await self.room.broadcast_state()
+
+    def _votable_targets(self, pid: str) -> List[str]:
+        return [
+            tid for tid, ans in self.answers.items()
+            if tid != pid and not ans.get("isCommon", False)
+        ]
 
     async def _begin_voting(self) -> None:
         if self.phase != "answering":
@@ -182,7 +211,29 @@ class ThatsOddGame(GamePlugin):
 
         self.shuffled_order = list(self.answers.keys())
         random.shuffle(self.shuffled_order)
+        self.odd_card_map.clear()
+        self.odd_pid_to_card.clear()
+        for pid in self.shuffled_order:
+            cid = f"c_{secrets.token_hex(3)}"
+            self.odd_card_map[cid] = pid
+            self.odd_pid_to_card[pid] = cid
+
+        connected = self.room.connected_players()
+        audience = self.room.audience_players()
+        all_voters = connected + audience
+        any_can_vote = any(len(self._votable_targets(p.id)) > 0 for p in all_voters)
+
         self.phase = "voting"
+        self.clear_pause()
+        if (len(connected) <= 2 and not audience) or not any_can_vote:
+            await self.room.broadcast({
+                "type": "system_notice",
+                "message": "⚡ Instant Reveal — scoring Unique (+140) vs Common (+50) automatically!",
+                "tone": "info",
+            })
+            await self._reveal_round()
+            return
+
         self.phase_end_ts = time.monotonic() + VOTE_DURATION
         await self.room.broadcast_state()
 
@@ -190,6 +241,7 @@ class ThatsOddGame(GamePlugin):
         if self.phase != "voting":
             return
         self.phase = "reveal"
+        self.clear_pause()
         self.phase_end_ts = time.monotonic() + REVEAL_DURATION
 
         connected_count = len(self.room.connected_players())
@@ -275,8 +327,12 @@ class ThatsOddGame(GamePlugin):
                     return
 
                 left = self._time_left()
+                snap_phase = self.phase
+                snap_round = self.current_round
                 await self.room.broadcast({"type": "timer_tick", "timeLeft": left})
-                if left <= 0:
+                if self.phase != snap_phase or self.current_round != snap_round or self.room.paused:
+                    continue
+                if self._time_left() <= 0:
                     if self.phase == "answering":
                         await self._begin_voting()
                     elif self.phase == "voting":
@@ -289,11 +345,14 @@ class ThatsOddGame(GamePlugin):
     async def handle_message(self, player: "Player", msg_type: str, payload: Dict[str, Any]) -> None:
         safe = bool(self.room.settings.get("safe_mode", False))
         if msg_type == "odd_submit_answer" and self.phase == "answering" and not player.is_audience:
-            raw = filter_family_text(" ".join(str(payload.get("text", "")).strip().split())[:64], safe)
-            if not raw:
-                return
+            raw = filter_family_text(clean_user_text(payload.get("text", ""), max_len=64), safe)
             norm = _norm_answer(raw)
-            if not norm:
+            if not raw or not norm:
+                await self.room.send_to(player.id, {
+                    "type": "system_notice",
+                    "message": "Type at least one letter or number for your answer!",
+                    "tone": "warn",
+                })
                 return
             self.answers[player.id] = {
                 "id": player.id,
@@ -313,22 +372,23 @@ class ThatsOddGame(GamePlugin):
             return
 
         if msg_type == "odd_vote" and self.phase == "voting":
-            if player.is_audience and not self.room.audience_players():
-                return
-            target_id = str(payload.get("targetId", ""))
-            if target_id in self.answers and target_id != player.id:
+            raw_tid = str(payload.get("targetId", ""))
+            target_id = self.odd_card_map.get(raw_tid, "")
+            if target_id in self.answers and target_id != player.id and not self.answers[target_id].get("isCommon", False):
                 self.odd_votes[player.id] = target_id
                 self.voters_done.add(player.id)
-                if all(p.id in self.voters_done for p in self.room.connected_players()):
-                    await self._reveal_round()
-                else:
+                if player.id in self.offtopic_flags.get(target_id, set()):
+                    self.offtopic_flags[target_id].discard(player.id)
+                await self._check_all_voted()
+                if self.phase == "voting":
                     await self.room.broadcast_state()
             return
 
-        if msg_type == "odd_flag_offtopic" and self.phase == "voting":
+        if msg_type == "odd_flag_offtopic" and self.phase == "voting" and not player.is_audience:
             if len(self.room.connected_players()) < 3:
                 return
-            target_id = str(payload.get("targetId", ""))
+            raw_tid = str(payload.get("targetId", ""))
+            target_id = self.odd_card_map.get(raw_tid, "")
             if target_id in self.answers and target_id != player.id:
                 bucket = self.offtopic_flags.setdefault(target_id, set())
                 if player.id in bucket:
@@ -337,18 +397,26 @@ class ThatsOddGame(GamePlugin):
                     bucket.add(player.id)
                     if self.odd_votes.get(player.id) == target_id:
                         del self.odd_votes[player.id]
+                        self.voters_done.discard(player.id)
                 await self.room.broadcast_state()
             return
 
         if msg_type == "odd_done_voting" and self.phase == "voting":
+            if len(self._votable_targets(player.id)) > 0:
+                await self.room.send_to(player.id, {
+                    "type": "system_notice",
+                    "message": "🔥 Pick an Out-of-the-Box card to cast your vote!",
+                    "tone": "warn",
+                })
+                return
             self.voters_done.add(player.id)
-            if all(p.id in self.voters_done for p in self.room.connected_players()):
-                await self._reveal_round()
-            else:
+            await self._check_all_voted()
+            if self.phase == "voting":
                 await self.room.broadcast_state()
             return
 
         if msg_type == "host_next_phase" and player.is_host:
+            self.clear_pause()
             if self.phase == "answering":
                 await self._begin_voting()
             elif self.phase == "voting":
@@ -374,6 +442,8 @@ class ThatsOddGame(GamePlugin):
             await self.send_podium_to_player(player, self._compute_awards())
 
     async def on_player_leave(self, player: "Player") -> None:
+        if player.is_audience:
+            return
         if self.phase in ("answering", "voting", "reveal"):
             connected = self.room.connected_players()
             if len(connected) < 2:
@@ -392,8 +462,9 @@ class ThatsOddGame(GamePlugin):
                 continue
             author = self.room.players.get(pid)
             show_author = self.phase == "reveal" or pid == viewer.id
+            cid = self.odd_pid_to_card.get(pid, f"c_{idx}")
             cards.append({
-                "id": pid,
+                "id": cid,
                 "label": f"Answer #{idx + 1}",
                 "text": ans["text"],
                 "isSelf": pid == viewer.id,
@@ -423,4 +494,5 @@ class ThatsOddGame(GamePlugin):
             "totalVotes": len(self.odd_votes),
             "hasCrowd": bool(self.room.audience_players()),
             "doneVoting": viewer.id in self.voters_done,
+            "canSkipVote": len(self._votable_targets(viewer.id)) == 0,
         }

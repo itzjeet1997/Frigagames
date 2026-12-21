@@ -24,8 +24,10 @@ const GAME_META = {
 
 const QUICK_PHRASES = ["So close! 😱", "Genius! 🧠", "Haha 😂", "Plot twist! 🤯", "No way! 🙅", "Hurry! ⏰"];
 const ALBUM_STORAGE_KEY = "friga_album";
+const ALBUM_ROOM_KEY = "friga_album_room";
 const HOSTED_ROOM_KEY = "friga_hosted_rooms";
 let _hostPromptTick = null;
+let _albumCleanupTimer = null;
 
 function readHostedRooms() {
   try {
@@ -120,6 +122,7 @@ async function handleCreateRoomRequest() {
         onSecondary: () => {
           localStorage.removeItem(getTokenKey(info.roomCode));
           saveHostedRoom(curGame, null, info.roomCode);
+          clearPreviousRoomState({ clearAlbum: true, clearedCode: info.roomCode });
           connectAndJoin({ create: true });
         },
       });
@@ -430,10 +433,57 @@ function renderHomeAlbum() {
   });
 }
 
+function clearPreviousRoomState({ clearAlbum = false, clearedCode = "" } = {}) {
+  state.players = [];
+  state.game = {};
+  state.secretWord = "";
+  state.lastInkTurnKey = "";
+  state.lastMoleSpeakerId = "";
+  state.lastSpokenKey = "";
+  if ($("lobby-chat-log")) $("lobby-chat-log").innerHTML = "";
+  if ($("arena-chat-log")) $("arena-chat-log").innerHTML = "";
+  if ($("podium-cards")) $("podium-cards").innerHTML = "";
+  if ($("podium-awards")) $("podium-awards").innerHTML = "";
+  if ($("podium-full-list")) $("podium-full-list").innerHTML = "";
+  if ($("gallery-grid")) $("gallery-grid").innerHTML = "";
+  if ($("awards-section")) $("awards-section").classList.add("hidden");
+  if ($("gallery-section")) $("gallery-section").classList.add("hidden");
+  if (board) board.clearLocal();
+  if (clearAlbum) {
+    localStorage.removeItem(ALBUM_STORAGE_KEY);
+    localStorage.removeItem(ALBUM_ROOM_KEY);
+    renderHomeAlbum();
+  }
+  if (clearedCode && $("input-room-code")) {
+    if ($("input-room-code").value.trim().toUpperCase() === clearedCode) {
+      $("input-room-code").value = "";
+    }
+  }
+}
+
+async function scheduleClosedRoomAlbumCleanup() {
+  clearTimeout(_albumCleanupTimer);
+  if (state.roomCode) return;
+  const albumRoom = (localStorage.getItem(ALBUM_ROOM_KEY) || "").trim().toUpperCase();
+  if (!albumRoom) return;
+  const tok = localStorage.getItem(getTokenKey(albumRoom)) || "";
+  const info = await fetchRoomStatus(albumRoom, tok);
+  if (!info || state.roomCode) return;
+  if (!info.exists) {
+    clearPreviousRoomState({ clearAlbum: true, clearedCode: albumRoom });
+    localStorage.removeItem(getTokenKey(albumRoom));
+    saveHostedRoom(null, null, albumRoom);
+  } else if (info.secondsLeft > 0) {
+    _albumCleanupTimer = setTimeout(scheduleClosedRoomAlbumCleanup, (info.secondsLeft + 1) * 1000);
+  }
+}
+
 function saveToLocalAlbum(gallery) {
   if (!Array.isArray(gallery) || gallery.length === 0) return;
   try {
-    let existing = JSON.parse(localStorage.getItem(ALBUM_STORAGE_KEY) || "[]");
+    const code = state.roomCode || "";
+    const prevRoom = localStorage.getItem(ALBUM_ROOM_KEY) || "";
+    let existing = code && prevRoom === code ? JSON.parse(localStorage.getItem(ALBUM_STORAGE_KEY) || "[]") : [];
     if (!Array.isArray(existing)) existing = [];
     const cvs = document.createElement("canvas");
     cvs.width = 900;
@@ -448,6 +498,7 @@ function saveToLocalAlbum(gallery) {
       });
     });
     localStorage.setItem(ALBUM_STORAGE_KEY, JSON.stringify(existing.slice(0, 12)));
+    if (code) localStorage.setItem(ALBUM_ROOM_KEY, code);
     renderHomeAlbum();
   } catch (_) {}
 }
@@ -480,18 +531,20 @@ function leaveCurrentRoomToHome() {
     saveHostedRoom(gid, null, curCode);
   }
   state.manualLeave = true;
-  state.lastInkTurnKey = "";
   state.isSpectator = false;
   state.isAudience = false;
   state.paused = false;
   if (state.roomCode) sendWs({ type: "leave_room" });
   state.roomCode = "";
   if (state.ws) try { state.ws.close(); } catch (_) {}
+  const isHostLeave = Boolean(you && you.isHost);
+  clearPreviousRoomState({ clearAlbum: !isHostLeave, clearedCode: !isHostLeave ? curCode : "" });
   const url = new URL(window.location.href);
   url.searchParams.delete("room");
   url.searchParams.delete("mode");
   window.history.replaceState({}, "", url.toString());
   showView("home");
+  if (isHostLeave) scheduleClosedRoomAlbumCleanup();
 }
 
 function initLogosAndTheme() {
@@ -582,11 +635,13 @@ function initHome() {
   if (clrAlbumBtn) {
     clrAlbumBtn.addEventListener("click", () => {
       localStorage.removeItem(ALBUM_STORAGE_KEY);
+      localStorage.removeItem(ALBUM_ROOM_KEY);
       renderHomeAlbum();
       toast("Saved album cleared");
     });
   }
   renderHomeAlbum();
+  scheduleClosedRoomAlbumCleanup();
   $("input-room-code").addEventListener("keydown", (e) => {
     if (e.key === "Enter") handleJoinRoomRequest({ audience: false });
   });
@@ -679,15 +734,24 @@ function handleServerMessage(msg) {
   switch (msg.type) {
     case "join_error": {
       setLoadingOverlay("");
+      const errMsg = msg.message || "Could not join room.";
       const errEl = $("home-error");
-      errEl.textContent = msg.message || "Could not join room.";
+      errEl.textContent = errMsg;
       errEl.classList.remove("hidden");
+      const failedCode = ($("input-room-code")?.value || state.roomCode || "").trim().toUpperCase();
+      const missingRoom = errMsg.toLowerCase().includes("doesn't exist");
+      if (missingRoom && failedCode) {
+        localStorage.removeItem(getTokenKey(failedCode));
+        saveHostedRoom(null, null, failedCode);
+      }
+      clearPreviousRoomState({ clearAlbum: missingRoom, clearedCode: missingRoom ? failedCode : "" });
       state.roomCode = "";
       state.manualLeave = true;
       showView("home");
       break;
     }
     case "session_joined": {
+      if (!msg.reconnected) clearPreviousRoomState({ clearAlbum: true });
       state.roomCode = msg.roomCode;
       state.youId = msg.playerId;
       state.playerToken = msg.playerToken;
@@ -848,6 +912,11 @@ function handleServerMessage(msg) {
       setLoadingOverlay("");
       state.manualLeave = true;
       state.roomCode = "";
+      clearPreviousRoomState({ clearAlbum: true, clearedCode: ended });
+      const url = new URL(window.location.href);
+      url.searchParams.delete("room");
+      url.searchParams.delete("mode");
+      window.history.replaceState({}, "", url.toString());
       const errEl = $("home-error");
       if (errEl) {
         errEl.textContent = msg.reason || "This game has ended.";

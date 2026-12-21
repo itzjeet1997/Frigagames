@@ -23,14 +23,14 @@ export function InviteModal({ open, onClose, roomCode, shareUrl, onToast }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-md grid place-items-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-md overflow-y-auto grid place-items-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       role="dialog"
       aria-modal="true"
     >
-      <div className="glass-card w-full max-w-md p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)]">
+      <div className="glass-card w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)]">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xl font-bold">{isRoomMode ? "Invite Friends" : "Share FrigaGames"}</h2>
           <button type="button" className="btn-glass w-8 h-8 rounded-full" onClick={onClose}>
@@ -98,14 +98,14 @@ export function SoundModal({ open, onClose, audioPrefs, setAudioPrefs }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-md grid place-items-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-md overflow-y-auto grid place-items-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       role="dialog"
       aria-modal="true"
     >
-      <div className="glass-card w-full max-w-md p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)]">
+      <div className="glass-card w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)]">
         <div className="flex items-center justify-between">
           <h2 className="text-xl font-bold">Sound &amp; Voice</h2>
           <button type="button" className="btn-glass w-8 h-8 rounded-full" onClick={onClose}>
@@ -210,14 +210,14 @@ export function HostRoomPromptModal({ prompt, onEnterOldGame, onCreateNewGame, o
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-md grid place-items-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-md overflow-y-auto grid place-items-center p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
       role="dialog"
       aria-modal="true"
     >
-      <div className="glass-card w-full max-w-md p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)] phase-enter">
+      <div className="glass-card w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 flex flex-col gap-3.5 bg-[var(--glass-bg-elevated)] phase-enter">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-lg font-extrabold">
             {isJoinVariant ? `Enter Hosted Room ${prompt.roomCode}?` : `Old ${prompt.gameName} Room Open`}

@@ -48,7 +48,9 @@ function GalleryCard({ item, onToast }) {
               const a = document.createElement("a");
               a.href = cvsRef.current.toDataURL("image/png");
               a.download = `frigagames-${(item.word || "art").replace(/\s+/g, "-")}.png`;
+              document.body.appendChild(a);
               a.click();
+              document.body.removeChild(a);
             }}
           >
             Save PNG
@@ -187,7 +189,7 @@ export function PodiumView({ roomState, podiumData, isHost, onPlayAgain, onLeave
         </section>
       )}
 
-      {gallery.length > 0 && (
+      {gallery.length >= 3 && (
         <div className="flex flex-wrap justify-center gap-3">
           {isHost && (
             <button type="button" className="btn-primary px-6 py-3 text-base" onClick={onPlayAgain}>

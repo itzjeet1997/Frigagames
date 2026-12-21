@@ -43,6 +43,7 @@ export function InkRushStage({
   const isDrawer =
     !roomState.isSpectator &&
     !roomState.isAudience &&
+    !roomState.paused &&
     ((g.phase === "drawing" && g.drawerId === roomState.youId) ||
       (isKnockDraw && !g.knockoffSubmitted) ||
       (isRelayDraw && g.relayActiveId === roomState.youId));
@@ -50,14 +51,18 @@ export function InkRushStage({
 
   useEffect(() => {
     if (boardRef.current) {
-      boardRef.current.setVanishing(Boolean(g.vanishingInk));
+      boardRef.current.onColorPicked = (hex) => {
+        setColor(hex);
+        setTool("pen");
+        onToast(`Picked color ${hex}`);
+      };
       boardRef.current.setCanDraw(canDrawNow);
       if (!canDrawNow) {
         setOpenPanel(null);
         setZoom(1);
       }
     }
-  }, [canDrawNow, g.vanishingInk, boardRef]);
+  }, [canDrawNow, boardRef, onToast]);
 
   // Auto-submit Knock-Off sketch right before timer hits 0 so art isn't lost
   useEffect(() => {
@@ -107,9 +112,12 @@ export function InkRushStage({
 
   return (
     <div className="w-full max-w-[820px] my-auto flex flex-col items-center gap-2">
-      {!hideCanvasForSpecial && (
-        <div className="ink-canvas-frame glass-card relative w-[min(100%,calc(44dvh*1.5))] sm:w-full max-h-[44dvh] sm:max-h-[calc(100dvh-215px)] aspect-[3/2] p-1 sm:p-1.5 rounded-2xl overflow-hidden flex items-center justify-center">
-          <canvas
+      <div
+        className={`ink-canvas-frame glass-card relative w-[min(100%,calc(44dvh*1.5))] sm:w-[min(100%,calc((100dvh-215px)*1.5))] max-w-full max-h-[44dvh] sm:max-h-[calc(100dvh-215px)] aspect-[3/2] p-1 sm:p-1.5 rounded-2xl overflow-hidden flex items-center justify-center ${
+          hideCanvasForSpecial ? "hidden" : ""
+        }`}
+      >
+        <canvas
             ref={canvasRef}
             width={CANVAS_W}
             height={CANVAS_H}
@@ -170,6 +178,7 @@ export function InkRushStage({
                     skipped: "⏭️ Turn skipped",
                     vote_skipped: "⏭️ Turn vote-skipped",
                     drawer_left: "📡 Drawer disconnected",
+                    knockoff_done: "⚡ Speed Knock-Off Results!",
                   }[turnEndInfo.reason] || "Turn Over"}
                 </h3>
                 <div className="text-lg font-extrabold text-[var(--accent-text)]">
@@ -188,8 +197,7 @@ export function InkRushStage({
               </div>
             </div>
           )}
-        </div>
-      )}
+      </div>
 
       {isKnockDraw && !roomState.isSpectator && !roomState.isAudience && (
         <div className="glass-card w-full px-3 py-2 flex items-center justify-between gap-2 text-xs">
@@ -295,18 +303,45 @@ export function InkRushStage({
 
       {isRelayReveal && (
         <div className="glass-card w-full p-4 flex flex-col gap-3">
-          <h2 className="font-extrabold text-lg text-center">🔗 Telephone Relay Album</h2>
+          <div className="text-center">
+            <h2 className="font-extrabold text-lg">🔗 Telephone Relay Album</h2>
+            <p className="text-xs text-[var(--text-muted)]">Vote for the funniest drawing or caption (+120 pts)!</p>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {(g.relayChain || []).map((step, idx) => (
-              <div key={idx} className="glass-card p-2.5 flex flex-col gap-2">
-                <span className="self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
-                  #{idx + 1} {step.byName || step.authorName || "Chain"}
-                </span>
+              <div
+                key={step.stepId || idx}
+                className={`glass-card p-2.5 flex flex-col gap-2 border ${
+                  step.votedByYou ? "border-indigo-500 ring-2 ring-indigo-500/35" : ""
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+                    #{idx + 1} {step.byName || step.authorName || "Chain"}
+                  </span>
+                  {step.points > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-500">+{step.points}</span>
+                  )}
+                </div>
                 {step.kind === "draw" ? (
                   <MiniActionCanvas actions={step.actions} />
                 ) : (
                   <div className="p-4 rounded-xl bg-[var(--surface-subtle)] text-center font-extrabold text-base">
                     &ldquo;{step.text || ""}&rdquo;
+                  </div>
+                )}
+                {step.kind !== "seed" && (
+                  <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
+                    <span className="text-[var(--text-muted)]">{step.votes ? `🏆 ${step.votes} vote${step.votes > 1 ? "s" : ""}` : ""}</span>
+                    {!roomState.isSpectator && !step.isSelf && !roomState.paused && (
+                      <button
+                        type="button"
+                        className={`${step.votedByYou ? "btn-primary" : "btn-glass"} px-2.5 py-1 text-xs`}
+                        onClick={() => sendWs({ type: "relay_vote", stepId: step.stepId })}
+                      >
+                        {step.votedByYou ? "🏆 Voted!" : "🏆 Vote Best"}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

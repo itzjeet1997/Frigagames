@@ -15,11 +15,12 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
 
   if (gid === "ink_rush") {
     const activePacks = new Set(s.packs || []);
+    const activeCount = (roomState.players || []).filter((p) => p.connected && !p.isAudience).length;
     const audienceCount = (roomState.players || []).filter((p) => p.connected && p.isAudience).length;
     const modeOptions = [
       { value: "classic", label: "🎨 Classic" },
       ...(audienceCount > 0 ? [{ value: "knockoff", label: "⚡ Knock-Off" }] : []),
-      { value: "relay", label: "🔗 Relay" },
+      { value: "relay", label: activeCount >= 4 ? "🔗 Relay" : "🔗 Relay (4+)" },
     ];
     return (
       <div className="flex flex-col gap-3">
@@ -28,7 +29,9 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
           label="Sketch Roulette Mode"
           subtitle={
             s.ink_mode === "relay"
-              ? "Telephone Chain"
+              ? activeCount >= 4
+                ? "Telephone Chain (Scored)"
+                : "Needs 4+ Players"
               : s.ink_mode === "knockoff" && audienceCount > 0
                 ? "Crowd & Players Vote"
                 : "Draw & Guess"
@@ -81,17 +84,9 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
           </summary>
           <div className="flex flex-col gap-2 mt-2.5">
             <AppleSwitch
-              icon="👻"
-              label="Vanishing Ink"
-              description="Strokes fade out after 3.5 seconds"
-              checked={Boolean(s.ink_vanishing)}
-              disabled={!isHost}
-              onChange={(val) => onUpdateSettings({ ink_vanishing: val })}
-            />
-            <AppleSwitch
               icon="⚡"
               label="Panic Mode"
-              description="Drops clock to 20s after the 1st correct guess"
+              description="Drops clock to 20s after 1st guess with fair panic-window scoring"
               checked={Boolean(s.ink_panic)}
               disabled={!isHost}
               onChange={(val) => onUpdateSettings({ ink_panic: val })}
@@ -216,9 +211,15 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
             <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 font-bold">
               🎭 {autoImp} Imposter{autoImp > 1 ? "s" : ""}
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-slate-500/15 text-[var(--text-main)] font-bold">
-              ⬜ {autoWhite} White{autoWhite === 1 ? "" : "s"}
-            </span>
+            {autoWhite > 0 ? (
+              <span className="px-2.5 py-1 rounded-full bg-slate-500/15 text-[var(--text-main)] font-bold">
+                ⬜ {autoWhite} White{autoWhite === 1 ? "" : "s"}
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 rounded-full bg-slate-500/10 text-[var(--text-muted)] font-semibold">
+                ⬜ Whites join at 5+ players
+              </span>
+            )}
           </div>
         </div>
         <SegmentedControl

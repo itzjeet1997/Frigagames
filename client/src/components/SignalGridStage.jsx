@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 export function SignalGridStage({ roomState, sendWs }) {
   const [shield, setShield] = useState(false);
@@ -10,8 +10,13 @@ export function SignalGridStage({ roomState, sendWs }) {
   const blockedViewer = roomState.isSpectator || roomState.isAudience;
   const isLead = g.yourRole === "lead" && !blockedViewer;
   const isYourTurn = g.yourTeam === g.activeTeam && !blockedViewer;
+  const canGuess = isYourTurn && (!isLead || Boolean(g.soloCanTap));
 
-  const activePending = g.subphase === "guess" && isYourTurn ? pendingIdx : null;
+  useEffect(() => {
+    setPendingIdx(null);
+  }, [g.activeTeam, g.subphase, g.currentRound]);
+
+  const activePending = g.subphase === "guess" && canGuess ? pendingIdx : null;
   const pendingTile = activePending !== null ? (g.tiles || [])[activePending] : null;
 
   const tileColorCls = (color, revealed, isKeymap) => {
@@ -115,7 +120,7 @@ export function SignalGridStage({ roomState, sendWs }) {
               <span className="text-xs text-[var(--text-muted)]">
                 Guesses left: {g.guessesLeft > 20 ? "∞" : g.guessesLeft}
               </span>
-              {!isLead && isYourTurn && (
+              {canGuess && (
                 <button type="button" className="btn-glass px-2.5 py-1 text-xs" onClick={() => sendWs({ type: "grid_end_turn" })}>
                   End Turn
                 </button>
@@ -160,7 +165,7 @@ export function SignalGridStage({ roomState, sendWs }) {
         {(g.tiles || []).map((tile) => {
           const isPending = activePending === tile.index && !tile.revealed;
           const showKeymap = !tile.revealed && isLead && !shield;
-          const disabled = tile.revealed || g.subphase !== "guess" || isLead || !isYourTurn;
+          const disabled = tile.revealed || g.subphase !== "guess" || !canGuess;
           const pings = tile.pings || [];
           const glyph = glyphFor(tile.color, showKeymap, tile.revealed);
 

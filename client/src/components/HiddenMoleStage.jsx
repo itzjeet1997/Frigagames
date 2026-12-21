@@ -17,7 +17,8 @@ export function HiddenMoleStage({ roomState, sendWs }) {
   const players = roomState.players || [];
   const speaker = players.find((p) => p.id === g.activeSpeakerId);
   const caughtWhite = players.find((p) => p.id === g.caughtWhiteId);
-  const isViewerRestricted = roomState.isSpectator || roomState.isAudience;
+  const isSpectatingRound = yourRole === "spectating_round";
+  const isViewerRestricted = roomState.isSpectator || roomState.isAudience || isSpectatingRound;
   const eliminatedSet = new Set(g.eliminatedIds || []);
   const alivePlayers = players.filter((p) => p.connected && !p.isAudience && !eliminatedSet.has(p.id));
   const isEliminated = Boolean(g.isEliminated);
@@ -55,7 +56,9 @@ export function HiddenMoleStage({ roomState, sendWs }) {
                 ? `🔑 Civilian Word: ${g.secretWord}`
                 : roomState.isAudience
                   ? "🎟️ Audience Watch — Listen to clues & enjoy the bluffing!"
-                  : "📺 TV Display — Secret roles & words are on players' phones"
+                  : isSpectatingRound
+                    ? "⏳ Joined mid-round — you play in the next round!"
+                    : "📺 TV Display — Secret roles & words are on players' phones"
               : !showSecret
                 ? "🙈 Secret Cloaked (Hold button or tap Lock to view)"
                 : g.phase === "round_end"

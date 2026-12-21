@@ -49,6 +49,11 @@ export function ArenaView({
   const isHost = Boolean(you && you.isHost);
   const modifiers = getActiveModifiersList(gid, roomState.settings);
   const showHostClock = isHost && g.phase !== "lobby" && g.phase !== "podium";
+  const hasActiveClock =
+    showHostClock &&
+    g.phase !== "knockoff_draw" &&
+    (gid !== "signal_grid" || Boolean(g.blitzEnabled));
+  const showPauseExtend = showHostClock && (gid !== "signal_grid" || Boolean(g.blitzEnabled));
 
   useEffect(() => {
     setMobileChatOpen(gid === "ink_rush");
@@ -256,7 +261,7 @@ export function ArenaView({
             </button>
           )}
           <div className="hidden md:flex items-center gap-1">
-            {showHostClock && (
+            {showPauseExtend && (
               <>
                 <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "toggle_pause" })}>
                   {roomState.paused ? "▶️" : "⏸️"}
@@ -290,7 +295,7 @@ export function ArenaView({
 
           {menuOpen && (
             <div className="absolute right-0 top-10 z-50 w-48 glass-card bg-[var(--glass-bg-elevated)] p-2 flex flex-col gap-1.5 shadow-2xl md:hidden">
-              {showHostClock && (
+              {showPauseExtend && (
                 <>
                   <button
                     type="button"
@@ -376,6 +381,12 @@ export function ArenaView({
           <span className="truncate">
             Join: {shareUrl} • Code: <strong className="text-[var(--accent-text)] tracking-widest">{roomState.roomCode}</strong>
           </span>
+        </div>
+      )}
+
+      {roomState.paused && (
+        <div className="mx-3 mt-1 px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-500/45 text-amber-700 dark:text-amber-200 text-xs font-bold text-center shrink-0">
+          ⏸️ Paused by Host — gameplay inputs locked (Chat still open)
         </div>
       )}
 
@@ -498,7 +509,6 @@ export function ArenaView({
                     type="button"
                     className="shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] hover:bg-[var(--surface-hover)]"
                     onClick={() => {
-                      sound.playClick();
                       sendWs({ type: "guess_chat", text: phrase });
                     }}
                   >

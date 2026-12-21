@@ -109,13 +109,19 @@ export function ThatsOddStage({ roomState, sendWs }) {
                       <div className="text-xs text-[var(--text-muted)]">Your submission</div>
                     ) : (
                       <div className="flex gap-2">
-                        <button
-                          type="button"
-                          className={`${card.votedByYou ? "btn-primary" : "btn-glass"} flex-1 py-1.5 text-xs`}
-                          onClick={() => sendWs({ type: "odd_vote", targetId: card.id })}
-                        >
-                          {card.votedByYou ? "🔥 Voted!" : "🔥 Out-of-Box"}
-                        </button>
+                        {card.isCommon ? (
+                          <span className="flex-1 text-center py-1.5 px-2 rounded-xl bg-amber-500/10 text-amber-600 text-[11px] font-bold">
+                            🐑 Common (Locked)
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`${card.votedByYou ? "btn-primary" : "btn-glass"} flex-1 py-1.5 text-xs`}
+                            onClick={() => sendWs({ type: "odd_vote", targetId: card.id })}
+                          >
+                            {card.votedByYou ? "🔥 Voted!" : "🔥 Out-of-Box"}
+                          </button>
+                        )}
                         {activeCount >= 3 && (
                           <button
                             type="button"
@@ -171,10 +177,20 @@ export function ThatsOddStage({ roomState, sendWs }) {
             </div>
           )}
 
-          {g.phase === "voting" && !g.doneVoting && !roomState.isSpectator && (
-            <button type="button" className="btn-glass self-center px-5 py-2 text-xs" onClick={() => sendWs({ type: "odd_done_voting" })}>
-              Skip / Done Voting →
-            </button>
+          {g.phase === "voting" && !roomState.isSpectator && (
+            g.doneVoting ? (
+              <div className="self-center text-xs font-bold text-emerald-500 px-4 py-2 rounded-full bg-emerald-500/10 border border-emerald-500/30">
+                ✅ Vote locked — waiting for the room...
+              </div>
+            ) : g.canSkipVote ? (
+              <button type="button" className="btn-glass self-center px-5 py-2 text-xs" onClick={() => sendWs({ type: "odd_done_voting" })}>
+                Skip / Done Voting →
+              </button>
+            ) : (
+              <div className="self-center text-xs font-semibold text-[var(--text-muted)]">
+                🔥 Pick an Out-of-Box answer above to lock your vote!
+              </div>
+            )
           )}
         </>
       )}

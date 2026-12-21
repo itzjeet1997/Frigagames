@@ -96,26 +96,28 @@ export function applyFloodFill(ctx, startX, startY, hexColor) {
   visited.fill(0);
   const stack = FLOOD_STACK;
   let sp = 0;
+  visited[y0 * CANVAS_W + x0] = 1;
   stack[sp++] = x0;
   stack[sp++] = y0;
 
   while (sp > 0) {
     const cy = stack[--sp];
     const cx = stack[--sp];
-    let lx = cx;
     const rowBase = cy * CANVAS_W;
-    while (lx >= 0 && !visited[rowBase + lx] && matches((rowBase + lx) * 4)) {
+    let lx = cx;
+    while (lx > 0 && !visited[rowBase + lx - 1] && matches((rowBase + lx - 1) * 4)) {
       lx--;
+      visited[rowBase + lx] = 1;
     }
-    lx++;
 
     let spanAbove = false;
     let spanBelow = false;
     for (let x = lx; x < CANVAS_W; x++) {
       const pIdx = rowBase + x;
-      if (visited[pIdx] || !matches(pIdx * 4)) break;
-
-      visited[pIdx] = 1;
+      if (x > lx) {
+        if (visited[pIdx] || !matches(pIdx * 4)) break;
+        visited[pIdx] = 1;
+      }
       const dIdx = pIdx * 4;
       data[dIdx] = fillR;
       data[dIdx + 1] = fillG;
@@ -126,8 +128,11 @@ export function applyFloodFill(ctx, startX, startY, hexColor) {
         const upIdx = (cy - 1) * CANVAS_W + x;
         const upMatch = !visited[upIdx] && matches(upIdx * 4);
         if (!spanAbove && upMatch) {
-          stack[sp++] = x;
-          stack[sp++] = cy - 1;
+          if (sp + 2 <= stack.length) {
+            visited[upIdx] = 1;
+            stack[sp++] = x;
+            stack[sp++] = cy - 1;
+          }
           spanAbove = true;
         } else if (spanAbove && !upMatch) {
           spanAbove = false;
@@ -137,8 +142,11 @@ export function applyFloodFill(ctx, startX, startY, hexColor) {
         const dnIdx = (cy + 1) * CANVAS_W + x;
         const dnMatch = !visited[dnIdx] && matches(dnIdx * 4);
         if (!spanBelow && dnMatch) {
-          stack[sp++] = x;
-          stack[sp++] = cy + 1;
+          if (sp + 2 <= stack.length) {
+            visited[dnIdx] = 1;
+            stack[sp++] = x;
+            stack[sp++] = cy + 1;
+          }
           spanBelow = true;
         } else if (spanBelow && !dnMatch) {
           spanBelow = false;
@@ -280,7 +288,6 @@ export class DrawingBoard {
     this.onColorPicked = onColorPicked;
 
     this.canDraw = false;
-    this.vanishingInk = false;
     this.tool = "pen"; // "pen" | "eraser" | "fill" | "eyedropper"
     this.color = "#0f172a";
     this.size = 4;
@@ -292,7 +299,6 @@ export class DrawingBoard {
     this.flushTimer = null;
     this.localActions = [];
     this.remoteStrokes = new Map();
-    this.fadeTimers = [];
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
@@ -328,10 +334,6 @@ export class DrawingBoard {
     return this.setZoom(1);
   }
 
-  setVanishing(enabled) {
-    this.vanishingInk = Boolean(enabled);
-  }
-
   setCanDraw(enabled) {
     this.canDraw = Boolean(enabled);
     this.canvas.style.cursor = this.canDraw
@@ -364,24 +366,10 @@ export class DrawingBoard {
   }
 
   clearLocal() {
-    this.fadeTimers.forEach((t) => clearTimeout(t));
-    this.fadeTimers = [];
     this.localActions = [];
     this.remoteStrokes.clear();
     this.ctx.fillStyle = "#ffffff";
     this.ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  }
-
-  _scheduleVanish(strokeId) {
-    if (!this.vanishingInk || !strokeId) return;
-    const t = setTimeout(() => {
-      const idx = this.localActions.findIndex((a) => a.strokeId === strokeId);
-      if (idx !== -1) {
-        this.localActions.splice(idx, 1);
-        renderActionsToCanvas(this.canvas, this.localActions);
-      }
-    }, 3500);
-    this.fadeTimers.push(t);
   }
 
   replay(actions) {
@@ -405,7 +393,6 @@ export class DrawingBoard {
       if (sid) this.remoteStrokes.set(sid, stroke);
       this.localActions.push(stroke);
       drawStrokeSegment(this.ctx, stroke);
-      this._scheduleVanish(sid);
     } else {
       const tail = stroke.points.slice(-2);
       stroke.points.push(...msg.points);
@@ -550,9 +537,11 @@ export class DrawingBoard {
       if (!this.canDraw || e.pointerId !== this.activePointerId) return;
       e.preventDefault();
       if (this.isPanning && this.panStart) {
-        const limit = 220;
-        this.panX = Math.max(-limit, Math.min(limit, e.clientX - this.panStart.x));
-        this.panY = Math.max(-limit, Math.min(limit, e.clientY - this.panStart.y));
+        const rect = this.canvas.getBoundingClientRect();
+        const limitX = Math.max(120, Math.round(rect.width * 0.5));
+        const limitY = Math.max(90, Math.round(rect.height * 0.5));
+        this.panX = Math.max(-limitX, Math.min(limitX, e.clientX - this.panStart.x));
+        this.panY = Math.max(-limitY, Math.min(limitY, e.clientY - this.panStart.y));
         this._applyTransform();
         return;
       }
@@ -590,9 +579,7 @@ export class DrawingBoard {
         this.canvas.style.cursor = this.tool === "pan" ? "grab" : "crosshair";
         return;
       }
-      const sid = this.currentStrokeId;
       this._finishPointer();
-      this._scheduleVanish(sid);
     };
     this.canvas.addEventListener("pointerup", endHandler);
     this.canvas.addEventListener("pointercancel", endHandler);

@@ -39,7 +39,7 @@ WORD_PACKS: Dict[str, Dict[str, object]] = {
             'hazelnut', 'acorn', 'chestnut', 'bread', 'bun', 'toast', 'burger', 'pasta',
             'macaroni', 'rice', 'soup', 'salad', 'omelette', 'egg', 'butter', 'yogurt',
             'juice', 'coffee', 'tea', 'honey', 'jam', 'ketchup', 'sauce', 'salt',
-            'flour', 'cake', 'muffin', 'pastry', 'pie', 'tart', 'biscuit', 'pancake',
+            'flour', 'cake', 'muffin', 'pastry', 'pie', 'tart', 'biscuit', 'crepe',
             'candy', 'lollipop', 'toffee', 'ice pop', 'pudding', 'jelly', 'custard', 'brownie',
             'bagel', 'chips', 'burrito', 'nachos', 'momo', 'idli', 'vada', 'roti',
             'naan', 'paratha', 'poori', 'curry', 'laddu', 'jalebi', 'barfi', 'kebab',
@@ -129,7 +129,7 @@ WORD_PACKS: Dict[str, Dict[str, object]] = {
         "label": "Vehicles & Rides",
         "emoji": "🚗",
         "words": [
-            'car', 'bus', 'truck', 'jeep', 'taxi', 'ambulance', 'fire truck', 'tractor',
+            'car', 'bus', 'truck', 'off-roader', 'taxi', 'ambulance', 'fire truck', 'tractor',
             'trailer', 'lorry', 'bulldozer', 'crane', 'forklift', 'road roller', 'motorcycle', 'scooter',
             'moped', 'bicycle', 'tricycle', 'unicycle', 'rickshaw', 'cart', 'carriage', 'chariot',
             'wagon', 'sled', 'sleigh', 'toboggan', 'tram', 'metro', 'monorail', 'locomotive',
@@ -174,7 +174,7 @@ WORD_PACKS: Dict[str, Dict[str, object]] = {
             'antenna', 'robot', 'typewriter', 'toy', 'doll', 'teddy', 'puppet', 'kite',
             'yoyo', 'marble', 'puzzle', 'slingshot', 'pinwheel', 'jigsaw', 'rattle', 'swing set',
             'sandbox', 'confetti', 'firecracker', 'gift', 'present', 'wreath', 'tinsel', 'ornament',
-            'snow globe', 'piñata', 'bubble wand',
+            'snow globe', 'pinata', 'bubble wand',
         ],
     },
     "nature_cosmos": {
@@ -237,7 +237,7 @@ WORD_PACKS: Dict[str, Dict[str, object]] = {
         "label": "Tech & Gadgets",
         "emoji": "🕹️",
         "words": [
-            "controller", "laptop", "smartphone", "wifi router", "battery",
+            "controller", "laptop", "smartphone", "wireless router", "battery",
             "headset", "keyboard", "drone", "arcade", "joystick",
             "power bank", "smartwatch", "charging cable", "webcam", "chessboard",
             "dice", "pixel", "emoji", "server", "satellite",
@@ -343,43 +343,6 @@ THATS_ODD_CATEGORIES: Dict[str, Dict[str, object]] = {
 }
 
 # ---------------- HOUSE OF DECOY (Secret Word & Category) ----------------
-HIDDEN_MOLE_DECK: List[Dict[str, str]] = [
-    {"category": "Food & Drink", "word": "Espresso"},
-    {"category": "Food & Drink", "word": "Masala Chai"},
-    {"category": "Food & Drink", "word": "Sushi Roll"},
-    {"category": "Food & Drink", "word": "Mango Shake"},
-    {"category": "Food & Drink", "word": "Garlic Bread"},
-    {"category": "Food & Drink", "word": "Popcorn"},
-    {"category": "Places", "word": "Airport Lounge"},
-    {"category": "Places", "word": "Night Market"},
-    {"category": "Places", "word": "Rooftop Cafe"},
-    {"category": "Places", "word": "Water Park"},
-    {"category": "Places", "word": "Library"},
-    {"category": "Places", "word": "Bowling Alley"},
-    {"category": "Objects", "word": "Umbrella"},
-    {"category": "Objects", "word": "Headphones"},
-    {"category": "Objects", "word": "Suitcase"},
-    {"category": "Objects", "word": "Sunglasses"},
-    {"category": "Objects", "word": "Candle"},
-    {"category": "Objects", "word": "Power Bank"},
-    {"category": "Activities", "word": "Karaoke"},
-    {"category": "Activities", "word": "Road Trip"},
-    {"category": "Activities", "word": "Camping"},
-    {"category": "Activities", "word": "Ice Skating"},
-    {"category": "Activities", "word": "Board Game Night"},
-    {"category": "Activities", "word": "Stargazing"},
-    {"category": "Animals", "word": "Chameleon"},
-    {"category": "Animals", "word": "Penguin"},
-    {"category": "Animals", "word": "Octopus"},
-    {"category": "Animals", "word": "Flamingo"},
-    {"category": "Animals", "word": "Hedgehog"},
-    {"category": "Tech & Vibe", "word": "Smartwatch"},
-    {"category": "Tech & Vibe", "word": "Podcast"},
-    {"category": "Tech & Vibe", "word": "Drone"},
-    {"category": "Tech & Vibe", "word": "Neon Sign"},
-    {"category": "Tech & Vibe", "word": "Instant Photo"},
-]
-
 HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'Wild Animals', "a": 'Lion', "b": 'Tiger'},
     {"category": 'Wild Animals', "a": 'Leopard', "b": 'Cheetah'},
@@ -621,7 +584,7 @@ HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'Food & Drinks', "a": 'Halwa', "b": 'Kesari'},
     {"category": 'Food & Drinks', "a": 'Kulfi', "b": 'Falooda'},
     {"category": 'Food & Drinks', "a": 'Chutney', "b": 'Pickle'},
-    {"category": 'Food & Drinks', "a": 'Papad', "b": 'Fryums'},
+    {"category": 'Food & Drinks', "a": 'Papad', "b": 'Snack Pellets'},
     {"category": 'Food & Drinks', "a": 'Khichdi', "b": 'Porridge'},
     {"category": 'Food & Drinks', "a": 'Uttapam', "b": 'Appam'},
     {"category": 'Food & Drinks', "a": 'Modak', "b": 'Gujiya'},
@@ -796,7 +759,7 @@ HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'School & Tech', "a": 'Remote', "b": 'Joystick'},
     {"category": 'School & Tech', "a": 'Pendrive', "b": 'Hard Disk'},
     {"category": 'School & Tech', "a": 'CD', "b": 'DVD'},
-    {"category": 'School & Tech', "a": 'Wifi', "b": 'Bluetooth'},
+    {"category": 'School & Tech', "a": 'Hotspot', "b": 'Wireless Link'},
     {"category": 'School & Tech', "a": 'Router', "b": 'Modem'},
     {"category": 'School & Tech', "a": 'Battery', "b": 'Generator'},
     {"category": 'School & Tech', "a": 'Smartwatch', "b": 'Fitness Band'},
@@ -837,7 +800,7 @@ HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'Apps & Everyday Tech', "a": 'Comic Issue', "b": 'Manga Chapter'},
     {"category": 'Apps & Everyday Tech', "a": 'Building Blocks', "b": 'Model Kit'},
     {"category": 'Apps & Everyday Tech', "a": 'Wafer Bar', "b": 'Caramel Bar'},
-    {"category": 'Transport', "a": 'Car', "b": 'Jeep'},
+    {"category": 'Transport', "a": 'Car', "b": 'Off-Roader'},
     {"category": 'Transport', "a": 'Bus', "b": 'Tram'},
     {"category": 'Transport', "a": 'Truck', "b": 'Tractor'},
     {"category": 'Transport', "a": 'Van', "b": 'Minibus'},
@@ -1121,7 +1084,7 @@ HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'Sports & Music', "a": 'Hide and Seek', "b": 'Tag'},
     {"category": 'Sports & Music', "a": 'Kabaddi', "b": 'Kho Kho'},
     {"category": 'Sports & Music', "a": 'Yoga', "b": 'Meditation'},
-    {"category": 'Sports & Music', "a": 'Zumba', "b": 'Aerobics'},
+    {"category": 'Sports & Music', "a": 'Dance Fitness', "b": 'Aerobics'},
     {"category": 'Sports & Music', "a": 'Trekking', "b": 'Hiking'},
     {"category": 'Sports & Music', "a": 'Camping', "b": 'Picnic'},
     {"category": 'Sports & Music', "a": 'Bungee Jumping', "b": 'Skydiving'},
@@ -1211,7 +1174,7 @@ HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'Festivals & Fantasy', "a": 'Onam', "b": 'Baisakhi'},
     {"category": 'Festivals & Fantasy', "a": 'New Year', "b": 'Halloween'},
     {"category": 'Festivals & Fantasy', "a": 'Party', "b": 'Reunion'},
-    {"category": 'Festivals & Fantasy', "a": 'Funeral', "b": 'Farewell'},
+    {"category": 'Festivals & Fantasy', "a": 'Carnival', "b": 'Street Fair'},
     {"category": 'Festivals & Fantasy', "a": 'Parade', "b": 'Procession'},
     {"category": 'Festivals & Fantasy', "a": 'Festival', "b": 'Holiday'},
     {"category": 'Festivals & Fantasy', "a": 'Vacation', "b": 'Weekend'},
@@ -1253,7 +1216,7 @@ HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'World Places', "a": 'France', "b": 'Italy'},
     {"category": 'World Places', "a": 'Spain', "b": 'Portugal'},
     {"category": 'World Places', "a": 'Germany', "b": 'Austria'},
-    {"category": 'World Places', "a": 'Russia', "b": 'Ukraine'},
+    {"category": 'World Places', "a": 'Iceland', "b": 'Ireland'},
     {"category": 'World Places', "a": 'Brazil', "b": 'Argentina'},
     {"category": 'World Places', "a": 'Australia', "b": 'New Zealand'},
     {"category": 'World Places', "a": 'Egypt', "b": 'Morocco'},
@@ -1380,6 +1343,7 @@ HIDDEN_MOLE_PAIRS: List[Dict[str, str]] = [
     {"category": 'Shapes, Money & Fun', "a": 'Merry-go-round', "b": 'Ferris Wheel'},
     {"category": 'Shapes, Money & Fun', "a": 'Roller Coaster', "b": 'Water Slide'},
     {"category": 'Shapes, Money & Fun', "a": 'Sandcastle', "b": 'Mud Pie'},
+    {"category": 'Shapes, Money & Fun', "a": 'Origami', "b": 'Papercraft'},
 ]
 
 # ---------------- SIGNAL GRID (5x5 Clue Word Board) ----------------
@@ -1572,20 +1536,38 @@ BLITZ_QUIZ_DECK: List[Dict[str, object]] = [
     {"kind": "tf", "prompt": "Slugs have four noses.", "hint": "True or False?", "options": ["TRUE", "FALSE"], "answer": 0},
 ]
 
+import re
+import unicodedata
+
 FAMILY_BLOCKLIST = {
-    "damn", "hell", "crap", "suck", "stupid", "idiot", "shit", "fuck", "bitch", "ass", "bastard", "dick",
+    "damn", "damned", "damnit", "hell", "hells", "crap", "craps", "crappy",
+    "suck", "sucks", "sucked", "sucker", "suckers", "sucking",
+    "stupid", "idiot", "idiots", "idiotic", "shit", "fuck", "bitch",
+    "ass", "asshole", "assholes", "bastard", "dick", "dicks", "dickhead",
 }
+_BLOCK_PREFIXES = ("fuck", "bitch", "shit", "bastard", "bullshit", "dickhead", "asshole")
+_WORD_RUN_RE = re.compile(r"[a-zA-Z]+")
+
+
+def _normalize_for_filter(raw: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", raw)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch) and unicodedata.category(ch) != "Cf")
 
 
 def filter_family_text(text: str, enabled: bool) -> str:
     """Replace blocked words with sparkles when Family-Friendly mode is active."""
     if not enabled or not text:
         return text
-    import re
+    cleaned = _normalize_for_filter(text)
+
     def _sub(match):
         word = match.group(0)
-        return "✨" * min(4, len(word)) if word.lower() in FAMILY_BLOCKLIST else word
-    return re.sub(r"\b[a-zA-Z]+\b", _sub, text)
+        lw = word.lower()
+        if lw in FAMILY_BLOCKLIST or any(lw.startswith(p) for p in _BLOCK_PREFIXES):
+            return "✨" * min(4, len(word))
+        return word
+
+    return _WORD_RUN_RE.sub(_sub, cleaned)
 
 
 _PACK_CATALOG_CACHE: Optional[List[Dict[str, object]]] = None

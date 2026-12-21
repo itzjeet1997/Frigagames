@@ -412,9 +412,9 @@ h1, h2, h3, h4, .friga-wordmark {
     padding: 6px 10px;
   }
 }
-@media (min-width: 680px) and (orientation: portrait) {
+@media (min-width: 680px) and (max-width: 1023px) and (orientation: portrait) {
   .arena-grid {
-    grid-template-columns: 1fr 1.25fr;
+    grid-template-columns: 1fr;
     grid-template-rows: minmax(0, 1.35fr) minmax(155px, 0.85fr);
   }
 }

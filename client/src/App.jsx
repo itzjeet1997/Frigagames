@@ -11,6 +11,7 @@ import { sound } from "./lib/sound";
 import { getWatermarkSvg } from "./lib/watermarks";
 
 const ALBUM_KEY = "friga_album";
+const ALBUM_ROOM_KEY = "friga_album_room";
 const HOSTED_ROOM_KEY = "friga_hosted_rooms";
 
 function readHostedRooms() {
@@ -101,6 +102,7 @@ export default function App() {
   const boardRef = useRef(null);
   const wakeLockRef = useRef(null);
   const sessionRef = useRef({ roomCode: "", isSpectator: false, isAudience: false });
+  const pendingReplayRef = useRef(null);
   const lastTurnKeyRef = useRef("");
   const lastMoleSpeakerRef = useRef("");
   const lastSpokenKeyRef = useRef("");
@@ -250,6 +252,13 @@ export default function App() {
     });
     return () => cancelAnimationFrame(raf);
   }, [phase, inArena]);
+  // Clear stale full-screen loader automatically if a start/play_again message drops
+  useEffect(() => {
+    if (!loadingMessage) return undefined;
+    const t = setTimeout(() => setLoadingMessage(""), 8000);
+    return () => clearTimeout(t);
+  }, [loadingMessage]);
+
   useEffect(() => {
     if (inArena && roomState?.gameId === "ink_rush" && canvasRef.current && !boardRef.current) {
       boardRef.current = new DrawingBoard(
@@ -260,9 +269,14 @@ export default function App() {
         },
         (hex) => toast(`Picked color ${hex}`)
       );
+      if (pendingReplayRef.current) {
+        boardRef.current.replay(pendingReplayRef.current);
+        pendingReplayRef.current = null;
+      }
     }
     if (!inArena || roomState?.gameId !== "ink_rush") {
       boardRef.current = null;
+      pendingReplayRef.current = null;
     }
   }, [inArena, roomState?.gameId, sendWs, toast]);
 
@@ -276,10 +290,36 @@ export default function App() {
     };
   }, [Boolean(roomState)]);
 
+  const clearPreviousRoomState = useCallback(({ clearAlbum = false, clearedCode = "" } = {}) => {
+    setSecretWord("");
+    setChatLog([]);
+    setCloseGuess("");
+    setWordChoices([]);
+    setTurnEndInfo(null);
+    setReactions([]);
+    setPodiumData({ rankings: [], gallery: [], awards: [] });
+    lastTurnKeyRef.current = "";
+    lastMoleSpeakerRef.current = "";
+    lastSpokenKeyRef.current = "";
+    boardRef.current?.clearLocal();
+    if (clearAlbum) {
+      try {
+        localStorage.removeItem(ALBUM_KEY);
+        localStorage.removeItem(ALBUM_ROOM_KEY);
+      } catch (_) {}
+      setAlbumItems([]);
+    }
+    if (clearedCode) {
+      setRoomCodeInput((cur) => (cur.trim().toUpperCase() === clearedCode ? "" : cur));
+    }
+  }, []);
+
   const saveToAlbum = useCallback((gallery) => {
     if (!Array.isArray(gallery) || !gallery.length) return;
     try {
-      const cur = loadAlbum();
+      const code = sessionRef.current.roomCode || "";
+      const prevRoom = localStorage.getItem(ALBUM_ROOM_KEY) || "";
+      const cur = code && prevRoom === code ? loadAlbum() : [];
       const cvs = document.createElement("canvas");
       cvs.width = CANVAS_W;
       cvs.height = CANVAS_H;
@@ -290,6 +330,7 @@ export default function App() {
       });
       const next = cur.slice(0, 12);
       localStorage.setItem(ALBUM_KEY, JSON.stringify(next));
+      if (code) localStorage.setItem(ALBUM_ROOM_KEY, code);
       setAlbumItems(next);
     } catch (_) {}
   }, []);
@@ -333,7 +374,8 @@ export default function App() {
         if (wsRef.current !== ws) return;
         setReconnecting(false);
         setLoadingMessage("Loading game screen...");
-        const token = !create && !spectator && !audience && code ? localStorage.getItem(`friga_token_${code}`) || "" : "";
+        const tokenKey = audience ? `friga_aud_token_${code}` : `friga_token_${code}`;
+        const token = !create && !spectator && code ? localStorage.getItem(tokenKey) || "" : "";
         sendWs({
           type: "join_room",
           create,
@@ -355,13 +397,28 @@ export default function App() {
         try { msg = JSON.parse(evt.data); } catch (_) { return; }
 
         switch (msg.type) {
-          case "join_error":
+          case "join_error": {
             setLoadingMessage("");
-            setHomeError(msg.message || "Could not join room.");
+            const errMsg = msg.message || "Could not join room.";
+            setHomeError(errMsg);
             manualLeaveRef.current = true;
             setRoomState(null);
+            const missingRoom = errMsg.toLowerCase().includes("doesn't exist");
+            if (missingRoom && code) {
+              localStorage.removeItem(`friga_token_${code}`);
+              localStorage.removeItem(`friga_aud_token_${code}`);
+              saveHostedRoom(null, null, code);
+            }
+            clearPreviousRoomState({
+              clearAlbum: missingRoom || Boolean(code && (localStorage.getItem(ALBUM_ROOM_KEY) || "") === code),
+              clearedCode: missingRoom ? code : "",
+            });
             break;
+          }
           case "session_joined": {
+            if (!msg.reconnected) {
+              clearPreviousRoomState({ clearAlbum: true });
+            }
             sessionRef.current = {
               roomCode: msg.roomCode,
               youId: msg.playerId,
@@ -371,12 +428,14 @@ export default function App() {
             if (Array.isArray(msg.packCatalog)) catalogsRef.current.packCatalog = msg.packCatalog;
             if (Array.isArray(msg.oddCategories)) catalogsRef.current.oddCategories = msg.oddCategories;
             if (!msg.isSpectator && msg.playerToken) {
-              localStorage.setItem(`friga_token_${msg.roomCode}`, msg.playerToken);
+              const tKey = msg.isAudience ? `friga_aud_token_${msg.roomCode}` : `friga_token_${msg.roomCode}`;
+              localStorage.setItem(tKey, msg.playerToken);
             }
             const url = new URL(window.location.href);
             url.searchParams.set("room", msg.roomCode);
             if (msg.isSpectator) url.searchParams.set("mode", "tv");
             else if (msg.isAudience) url.searchParams.set("mode", "audience");
+            else url.searchParams.delete("mode");
             window.history.replaceState({}, "", url.toString());
             if (!msg.reconnected) sound.playJoin();
             break;
@@ -480,7 +539,16 @@ export default function App() {
             boardRef.current?.clearLocal();
             break;
           case "canvas_replay":
-            boardRef.current?.replay(msg.actions || []);
+            if (boardRef.current) {
+              boardRef.current.replay(msg.actions || []);
+            } else {
+              pendingReplayRef.current = msg.actions || [];
+            }
+            break;
+          case "skip_vote_update":
+            setRoomState((prev) =>
+              prev ? { ...prev, game: { ...prev.game, skipVotes: msg.votes, skipNeeded: msg.needed } } : prev
+            );
             break;
           case "chat_message":
             setChatLog((prev) => [...prev.slice(-80), msg]);
@@ -526,11 +594,17 @@ export default function App() {
             if (endedCode) {
               saveHostedRoom(null, null, endedCode);
               localStorage.removeItem(`friga_token_${endedCode}`);
+              localStorage.removeItem(`friga_aud_token_${endedCode}`);
             }
             manualLeaveRef.current = true;
             sessionRef.current.roomCode = "";
             setLoadingMessage("");
             setRoomState(null);
+            clearPreviousRoomState({ clearAlbum: true, clearedCode: endedCode });
+            const url = new URL(window.location.href);
+            url.searchParams.delete("room");
+            url.searchParams.delete("mode");
+            window.history.replaceState({}, "", url.toString());
             setHomeError(msg.reason || "This game has ended.");
             toast(msg.reason || "This game has ended.");
             break;
@@ -589,20 +663,21 @@ export default function App() {
       if (tok) saveHostedRoom(gid, { roomCode: code, gameId: gid, token: tok });
     } else if (code) {
       localStorage.removeItem(`friga_token_${code}`);
+      localStorage.removeItem(`friga_aud_token_${code}`);
       saveHostedRoom(gid, null, code);
     }
     manualLeaveRef.current = true;
-    lastTurnKeyRef.current = "";
     sessionRef.current = { roomCode: "", isSpectator: false, isAudience: false };
     setLoadingMessage("");
     sendWs({ type: "leave_room" });
     try { wsRef.current?.close(); } catch (_) {}
     setRoomState(null);
+    clearPreviousRoomState({ clearAlbum: !selfIsHost, clearedCode: !selfIsHost ? code : "" });
     const url = new URL(window.location.href);
     url.searchParams.delete("room");
     url.searchParams.delete("mode");
     window.history.replaceState({}, "", url.toString());
-  }, [sendWs, roomState, selectedHomeGame]);
+  }, [sendWs, roomState, selectedHomeGame, clearPreviousRoomState]);
 
   const checkRoomStatus = useCallback(async (code, token) => {
     try {
@@ -619,6 +694,33 @@ export default function App() {
       return null;
     }
   }, []);
+
+  // Automatically wipe saved album pictures & stale room tokens once the previous room closes on the server
+  useEffect(() => {
+    if (roomState) return undefined;
+    let cancelled = false;
+    let timer = null;
+    const syncClosedRoomCleanup = async () => {
+      const albumRoom = (localStorage.getItem(ALBUM_ROOM_KEY) || "").trim().toUpperCase();
+      if (!albumRoom) return;
+      const tok = localStorage.getItem(`friga_token_${albumRoom}`) || "";
+      const info = await checkRoomStatus(albumRoom, tok);
+      if (cancelled || !info) return;
+      if (!info.exists) {
+        clearPreviousRoomState({ clearAlbum: true, clearedCode: albumRoom });
+        localStorage.removeItem(`friga_token_${albumRoom}`);
+        saveHostedRoom(null, null, albumRoom);
+        setHostPrompt((cur) => (cur && cur.roomCode === albumRoom ? null : cur));
+      } else if (info.secondsLeft > 0) {
+        timer = setTimeout(syncClosedRoomCleanup, (info.secondsLeft + 1) * 1000);
+      }
+    };
+    syncClosedRoomCleanup();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [roomState, checkRoomStatus, clearPreviousRoomState]);
 
   const handleCreateRoomRequest = useCallback(async () => {
     const hosted = readHostedRoom(selectedHomeGame);
@@ -740,19 +842,19 @@ export default function App() {
               </div>
             </div>
             <div className="font-bold text-sm">{loadingMessage}</div>
-            {!roomState && (
-              <button
-                type="button"
-                className="btn-glass px-4 py-1.5 text-xs"
-                onClick={() => {
+            <button
+              type="button"
+              className="btn-glass px-4 py-1.5 text-xs"
+              onClick={() => {
+                if (!roomState) {
                   manualLeaveRef.current = true;
-                  setLoadingMessage("");
                   try { wsRef.current?.close(); } catch (_) {}
-                }}
-              >
-                Cancel
-              </button>
-            )}
+                }
+                setLoadingMessage("");
+              }}
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}
@@ -801,6 +903,7 @@ export default function App() {
           albumItems={albumItems}
           onClearAlbum={() => {
             localStorage.removeItem(ALBUM_KEY);
+            localStorage.removeItem(ALBUM_ROOM_KEY);
             setAlbumItems([]);
             toast("Saved album cleared");
           }}
@@ -897,6 +1000,7 @@ export default function App() {
           const oldGame = hostPrompt?.gameId || selectedHomeGame;
           if (oldCode) localStorage.removeItem(`friga_token_${oldCode}`);
           saveHostedRoom(oldGame, null, oldCode || "");
+          clearPreviousRoomState({ clearAlbum: true, clearedCode: oldCode || "" });
           setHostPrompt(null);
           connectAndJoin({ create: true });
         }}

@@ -10,15 +10,46 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from friga.games import GAME_REGISTRY, GamePlugin
-from friga.words import THATS_ODD_CATEGORIES, WORD_PACKS, get_pack_catalog, get_thats_odd_categories
+from friga.games.base import clean_user_text
+from friga.words import THATS_ODD_CATEGORIES, WORD_PACKS, filter_family_text, get_pack_catalog, get_thats_odd_categories
 from friga.ws import WebSocketConnection, build_text_frame
+
+AUDIENCE_ALLOWED_MSG_TYPES = {
+    "guess_chat",
+    "reaction",
+    "knockoff_vote",
+    "relay_vote",
+    "odd_vote",
+    "odd_done_voting",
+    "leave_room",
+}
+PAUSED_ALLOWED_MSG_TYPES = {
+    "guess_chat",
+    "reaction",
+    "leave_room",
+    "transfer_host",
+    "kick_player",
+    "toggle_pause",
+    "extend_timer",
+    "host_next_phase",
+    "play_again",
+}
 
 
 def _safe_int(val: Any, default: int, lo: int, hi: int) -> int:
-    try:
-        return max(lo, min(hi, int(val)))
-    except (TypeError, ValueError):
+    if isinstance(val, bool):
         return default
+    try:
+        num = float(val)
+        if not math.isfinite(num):
+            return default
+        return max(lo, min(hi, int(num)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _strict_bool(val: Any, default: bool) -> bool:
+    return val if isinstance(val, bool) else default
 
 ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 AVATAR_CHOICES = [
@@ -59,7 +90,7 @@ CREATIVE_NAMES = [
 ]
 DRAWER_GRACE_SECONDS = 6.0
 HOST_RECONNECT_SECONDS = 60.0
-EMPTY_ROOM_SECONDS = 10.0
+EMPTY_ROOM_SECONDS = 30.0
 PLAYER_RETAIN_SECONDS = 120.0
 
 
@@ -122,7 +153,6 @@ class Room:
             "word_choices": 3,
             "max_hints": 2,
             "packs": list(WORD_PACKS.keys()),
-            "ink_vanishing": False,
             "ink_panic": False,
             "ink_mode": "classic",
             # That's Odd
@@ -132,7 +162,7 @@ class Room:
             # House of Decoy (Classic Bank only; roles scale automatically from player count)
             "mole_rounds": 3,
             "mole_clue_time": 25,
-            "mole_discussion_time": 20,
+            "mole_discussion_time": 25,
             # Blind Matrix
             "grid_turn_time": 0,
             # Blitz Gambit
@@ -164,7 +194,8 @@ class Room:
     def _cancel_empty_close(self) -> None:
         self.empty_since = None
         self._empty_deadline = None
-        if self._empty_task and not self._empty_task.done():
+        cur = asyncio.current_task()
+        if self._empty_task and not self._empty_task.done() and self._empty_task is not cur:
             self._empty_task.cancel()
         self._empty_task = None
 
@@ -197,22 +228,37 @@ class Room:
     def connected_humans(self) -> List[Player]:
         return [p for p in self.players.values() if p.connected]
 
-    def record_match_results(self, rankings: List[Dict[str, Any]]) -> None:
+    def record_match_results(
+        self,
+        rankings: List[Dict[str, Any]],
+        winner_ids: Optional[set] = None,
+        count_night_wins: bool = True,
+    ) -> None:
         if not rankings:
             return
         top_score = rankings[0].get("score", 0)
+        top_scorers = [r for r in rankings if r.get("score", 0) == top_score]
+        all_way_tie = len(rankings) >= 2 and len(top_scorers) == len(rankings)
         for entry in rankings:
-            p = self.players.get(entry.get("id", ""))
+            pid = entry.get("id", "")
+            p = self.players.get(pid)
             if p and not p.is_audience:
                 p.night_score += p.score
-                if top_score > 0 and p.score == top_score:
+                if not count_night_wins or top_score <= 0:
+                    continue
+                if winner_ids is not None:
+                    if pid in winner_ids:
+                        p.night_wins += 1
+                elif not all_way_tie and p.score == top_score:
                     p.night_wins += 1
 
     def find_by_token(self, token: str) -> Optional[Player]:
-        if not token:
+        if not isinstance(token, str) or not token:
             return None
+        tok_bytes = token.encode("utf-8", errors="ignore")
         for p in self.players.values():
-            if p.token == token:
+            p_bytes = p.token.encode("utf-8", errors="ignore")
+            if len(p_bytes) == len(tok_bytes) and secrets.compare_digest(p_bytes, tok_bytes):
                 return p
         return None
 
@@ -358,7 +404,9 @@ class Room:
         audience: bool = False,
     ) -> Player:
         self._cancel_empty_close()
-        raw_clean = " ".join(name.strip().split())[:18]
+        raw_clean = clean_user_text(name, max_len=18)
+        if raw_clean:
+            raw_clean = filter_family_text(raw_clean, bool(self.settings.get("safe_mode", False)))
         clean_avatar = avatar if avatar in AVATAR_CHOICES else random.choice(AVATAR_CHOICES)
         game_label = getattr(self.game, "display_name", "") or "FrigaGames"
 
@@ -378,7 +426,10 @@ class Room:
             existing.name = clean_name
             existing.avatar = clean_avatar
             if old_ws and old_ws is not ws and not old_ws.closed:
-                await old_ws.close(1000, "Replaced by new session")
+                try:
+                    await asyncio.wait_for(old_ws.close(1000, "Replaced by new session"), timeout=1.0)
+                except Exception:
+                    pass
 
             self._ensure_host()
             await ws.send_json({
@@ -508,8 +559,16 @@ class Room:
             target_player = self.players.get(player_id)
             is_host = bool(target_player and target_player.is_host)
             if is_host:
-                await asyncio.sleep(self.host_grace_seconds)
+                first_wait = min(DRAWER_GRACE_SECONDS, self.host_grace_seconds)
+                await asyncio.sleep(first_wait)
                 player = self.players.get(player_id)
+                if not player or player.connected or not player.is_host:
+                    return
+                rem = self.host_grace_seconds - first_wait
+                if rem > 0.05:
+                    await self.game.on_player_leave(player)
+                    await asyncio.sleep(rem)
+                    player = self.players.get(player_id)
                 if player and not player.connected and player.is_host:
                     await self.close_room(
                         f"Host ({player.name}) did not return within {int(self.host_grace_seconds)}s. Round ended and room closed."
@@ -534,6 +593,13 @@ class Room:
                 await self.broadcast_state()
         except asyncio.CancelledError:
             return
+        finally:
+            try:
+                cur = asyncio.current_task()
+            except RuntimeError:
+                cur = None
+            if cur and self._grace_tasks.get(player_id) is cur:
+                self._grace_tasks.pop(player_id, None)
 
     async def remove_player_immediately(
         self,
@@ -542,14 +608,17 @@ class Room:
         notify_kicked: bool = True,
     ) -> None:
         task = self._grace_tasks.pop(player.id, None)
-        if task and not task.done():
+        if task and not task.done() and task is not asyncio.current_task():
             task.cancel()
         was_host = player.is_host
+        ws = player.ws
+        player.ws = None
+        player.connected = False
         self.players.pop(player.id, None)
-        if player.ws and not player.ws.closed:
+        if ws and not ws.closed:
             if notify_kicked:
-                await player.ws.send_json({"type": "kicked", "reason": reason})
-            await player.ws.close(1000, reason)
+                await ws.send_json({"type": "kicked", "reason": reason})
+            await ws.close(1000, reason)
         if was_host:
             new_host = self._ensure_host()
             if new_host:
@@ -575,7 +644,7 @@ class Room:
             packs = payload.get("packs", self.settings["packs"])
             if not isinstance(packs, list):
                 packs = self.settings["packs"]
-            valid_packs = [str(p) for p in packs if str(p) in WORD_PACKS][:25]
+            valid_packs = [str(p) for p in packs[:25] if isinstance(p, str) and p in WORD_PACKS]
             if not valid_packs:
                 valid_packs = list(WORD_PACKS.keys())
 
@@ -584,7 +653,7 @@ class Room:
             odd_categories = payload.get("odd_categories", self.settings["odd_categories"])
             if not isinstance(odd_categories, list):
                 odd_categories = self.settings["odd_categories"]
-            valid_cats = [str(c) for c in odd_categories if str(c) in THATS_ODD_CATEGORIES][:10]
+            valid_cats = [str(c) for c in odd_categories[:10] if isinstance(c, str) and c in THATS_ODD_CATEGORIES]
             if not valid_cats:
                 valid_cats = list(THATS_ODD_CATEGORIES.keys())
 
@@ -592,23 +661,21 @@ class Room:
             mole_clue_time = _safe_int(payload.get("mole_clue_time"), self.settings["mole_clue_time"], 15, 60)
             mole_disc_time = _safe_int(payload.get("mole_discussion_time"), self.settings["mole_discussion_time"], 0, 60)
             grid_turn_time = _safe_int(payload.get("grid_turn_time"), self.settings["grid_turn_time"], 0, 120)
-            ink_mode = str(payload.get("ink_mode", self.settings["ink_mode"]))
-            if ink_mode not in ("classic", "knockoff", "relay"):
-                ink_mode = "classic"
+            raw_mode = payload.get("ink_mode", self.settings["ink_mode"])
+            ink_mode = raw_mode if isinstance(raw_mode, str) and raw_mode in ("classic", "knockoff", "relay") else "classic"
             if ink_mode == "knockoff" and not self.audience_players():
                 ink_mode = "classic"
             blitz_rounds = _safe_int(payload.get("blitz_rounds"), self.settings["blitz_rounds"], 1, 15)
             blitz_time = _safe_int(payload.get("blitz_time"), self.settings["blitz_time"], 10, 40)
 
             self.settings.update({
-                "safe_mode": bool(payload.get("safe_mode", self.settings["safe_mode"])),
+                "safe_mode": _strict_bool(payload.get("safe_mode"), bool(self.settings["safe_mode"])),
                 "rounds": rounds,
                 "draw_time": draw_time,
                 "word_choices": word_choices,
                 "max_hints": max_hints,
                 "packs": valid_packs,
-                "ink_vanishing": bool(payload.get("ink_vanishing", self.settings["ink_vanishing"])),
-                "ink_panic": bool(payload.get("ink_panic", self.settings["ink_panic"])),
+                "ink_panic": _strict_bool(payload.get("ink_panic"), bool(self.settings["ink_panic"])),
                 "ink_mode": ink_mode,
                 "odd_rounds": odd_rounds,
                 "odd_answer_time": odd_answer_time,
@@ -700,15 +767,33 @@ class Room:
                 await self.remove_player_immediately(target, "Removed by host")
             return
 
+        if player.is_audience and msg_type not in AUDIENCE_ALLOWED_MSG_TYPES:
+            return
+        if self.paused and self.game.phase not in ("lobby", "podium") and msg_type not in PAUSED_ALLOWED_MSG_TYPES:
+            if msg_type != "draw_stroke":
+                await self.send_to(player.id, {
+                    "type": "system_notice",
+                    "message": "⏸️ Game is paused — wait for Host to resume!",
+                    "tone": "info",
+                })
+            return
+
         await self.game.handle_message(player, msg_type, payload)
 
     async def cleanup(self) -> None:
         self._cancel_empty_close()
+        cur = asyncio.current_task()
         for task in self._grace_tasks.values():
-            if not task.done():
+            if not task.done() and task is not cur:
                 task.cancel()
         self._grace_tasks.clear()
         await self.game.cleanup()
+        for attr in ("canvas_actions", "round_gallery", "used_words", "knockoff_submissions", "relay_chain"):
+            val = getattr(self.game, attr, None)
+            if isinstance(val, (list, dict, set)):
+                val.clear()
+        self.players.clear()
+        self.spectators.clear()
 
 
 class RoomManager:
@@ -742,10 +827,13 @@ class RoomManager:
             await asyncio.sleep(10)
             now = time.monotonic()
             stale_codes = [
-                code for code, room in self.rooms.items()
+                code for code, room in list(self.rooms.items())
                 if room.empty_since is not None and now - room.empty_since > room.empty_grace_seconds
             ]
             for code in stale_codes:
                 room = self.rooms.pop(code, None)
                 if room:
-                    await room.cleanup()
+                    try:
+                        await room.cleanup()
+                    except Exception:
+                        pass

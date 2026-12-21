@@ -41,33 +41,60 @@ class BlitzQuizGame(GamePlugin):
         return max(10, min(40, int(self.room.settings.get("blitz_time", 18))))
 
     async def cleanup(self) -> None:
-        if self._tick_task and not self._tick_task.done():
+        cur = asyncio.current_task()
+        if self._tick_task and not self._tick_task.done() and self._tick_task is not cur:
             self._tick_task.cancel()
             try:
                 await self._tick_task
             except asyncio.CancelledError:
                 pass
         self._tick_task = None
+        self._pause_started_ts = 0.0
+
+    def toggle_pause(self) -> bool:
+        was_paused = getattr(self.room, "paused", False)
+        ok = super().toggle_pause()
+        if ok:
+            if not was_paused:
+                self._pause_started_ts = time.monotonic()
+            elif getattr(self, "_pause_started_ts", 0.0) > 0:
+                self.question_start_ts += max(0.0, time.monotonic() - self._pause_started_ts)
+                self._pause_started_ts = 0.0
+        return ok
+
+    def extend_timer(self, seconds: int = 15) -> bool:
+        ok = super().extend_timer(seconds)
+        if ok and self.phase == "question":
+            self.question_duration = min(240, self.question_duration + max(1, min(60, int(seconds))))
+        return ok
 
     async def start(self) -> None:
-        await self.cleanup()
-        if len(self.room.connected_players()) < 1:
+        if self._starting:
             return
+        self._starting = True
+        try:
+            await self.cleanup()
+            if len(self.room.connected_players()) < 1:
+                return
 
-        self.total_rounds = max(1, min(15, int(self.room.settings.get("blitz_rounds", 6))))
-        self.current_round = 0
-        self.used_indices.clear()
-        self.best_streaks.clear()
-        self.fastest_hit.clear()
-        for p in self.room.players.values():
-            p.score = 0
-            p.round_points = 0
-            p.guessed = False
-            p.streak = 0
+            self.phase = "question"
+            self.clear_pause()
+            self.total_rounds = max(1, min(15, int(self.room.settings.get("blitz_rounds", 6))))
+            self.current_round = 0
+            self.used_indices.clear()
+            self.best_streaks.clear()
+            self.fastest_hit.clear()
+            for p in self.room.players.values():
+                p.score = 0
+                p.round_points = 0
+                p.guessed = False
+                p.streak = 0
 
-        await self.room.broadcast({"type": "game_started", "gameId": self.game_id})
-        await self._next_question()
-        self._tick_task = asyncio.create_task(self._ticker_loop())
+            await self.room.broadcast({"type": "game_started", "gameId": self.game_id})
+            await self._next_question()
+            self._tick_task = asyncio.create_task(self._ticker_loop())
+        finally:
+            self._starting = False
 
     async def reset_to_lobby(self) -> None:
         await self.cleanup()
@@ -101,6 +128,8 @@ class BlitzQuizGame(GamePlugin):
         self.current_q = dict(BLITZ_QUIZ_DECK[idx])
 
         self.phase = "question"
+        self.clear_pause()
+        self._pause_started_ts = 0.0
         self.question_duration = self._q_time()
         self.question_start_ts = time.monotonic()
         self.phase_end_ts = self.question_start_ts + self.question_duration
@@ -110,12 +139,16 @@ class BlitzQuizGame(GamePlugin):
         if self.phase != "question":
             return
         self.phase = "reveal"
+        self.clear_pause()
+        self._pause_started_ts = 0.0
         self.phase_end_ts = time.monotonic() + REVEAL_SECONDS
 
         correct_idx = int(self.current_q.get("answer", 0))
-        for p in self.room.connected_players():
+        for p in list(self.room.players.values()):
+            if p.is_audience:
+                continue
             sub = self.submissions.get(p.id)
-            if sub and sub["choice"] == correct_idx:
+            if sub and sub["choice"] == correct_idx and (p.connected or sub):
                 p.streak += 1
                 if p.streak > self.best_streaks.get(p.id, 0):
                     self.best_streaks[p.id] = p.streak
@@ -171,8 +204,12 @@ class BlitzQuizGame(GamePlugin):
                     return
 
                 left = self._time_left()
+                snap_phase = self.phase
+                snap_round = self.current_round
                 await self.room.broadcast({"type": "timer_tick", "timeLeft": left})
-                if left <= 0:
+                if self.phase != snap_phase or self.current_round != snap_round or self.room.paused:
+                    continue
+                if self._time_left() <= 0:
                     if self.phase == "question":
                         await self._reveal_question()
                     elif self.phase == "reveal":
@@ -184,14 +221,23 @@ class BlitzQuizGame(GamePlugin):
         if msg_type == "blitz_answer" and self.phase == "question" and not player.is_audience:
             if player.id in self.submissions:
                 return
+            raw_choice = payload.get("choice", -1)
+            if isinstance(raw_choice, bool):
+                return
             try:
-                choice = int(payload.get("choice", -1))
-            except (TypeError, ValueError):
+                num = float(raw_choice)
+                if not math.isfinite(num):
+                    return
+                choice = int(num)
+            except (TypeError, ValueError, OverflowError):
                 return
             opts = self.current_q.get("options", [])
             if not (0 <= choice < len(opts)):
                 return
-            elapsed = max(0.1, time.monotonic() - self.question_start_ts)
+            adj_start = self.question_start_ts
+            if self.room.paused and getattr(self, "_pause_started_ts", 0.0) > 0:
+                adj_start += max(0.0, time.monotonic() - self._pause_started_ts)
+            elapsed = max(0.1, time.monotonic() - adj_start)
             self.submissions[player.id] = {"choice": choice, "elapsed": elapsed}
             player.guessed = True
             if all(p.id in self.submissions for p in self.room.connected_players()):
@@ -201,6 +247,8 @@ class BlitzQuizGame(GamePlugin):
             return
 
         if msg_type == "host_next_phase" and player.is_host:
+            self.clear_pause()
+            self._pause_started_ts = 0.0
             if self.phase == "question":
                 await self._reveal_question()
             elif self.phase == "reveal":
@@ -245,7 +293,7 @@ class BlitzQuizGame(GamePlugin):
             "timeLeft": self._time_left(),
             "questionKind": self.current_q.get("kind", "emoji"),
             "prompt": self.current_q.get("prompt", ""),
-            "hint": self.current_q.get("hint", ""),
+            "hint": self.current_q.get("hint", "") if self.phase == "reveal" else "",
             "options": opts,
             "correctIndex": self.current_q.get("answer", 0) if self.phase == "reveal" else -1,
             "tally": tally,

@@ -149,26 +149,28 @@ export function LobbyView({
                 </div>
               ))}
             </div>
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!chatText.trim()) return;
-                sendWs({ type: "guess_chat", text: chatText.trim() });
-                setChatText("");
-              }}
-            >
-              <input
-                className="friga-input py-1.5 text-xs"
-                maxLength={120}
-                placeholder="Say hi to the room..."
-                value={chatText}
-                onChange={(e) => setChatText(e.target.value)}
-              />
-              <button type="submit" className="btn-glass px-3 text-xs">
-                Send
-              </button>
-            </form>
+            {!roomState.isSpectator && (
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!chatText.trim()) return;
+                  sendWs({ type: "guess_chat", text: chatText.trim() });
+                  setChatText("");
+                }}
+              >
+                <input
+                  className="friga-input py-1.5 text-xs"
+                  maxLength={120}
+                  placeholder="Say hi to the room..."
+                  value={chatText}
+                  onChange={(e) => setChatText(e.target.value)}
+                />
+                <button type="submit" className="btn-glass px-3 text-xs">
+                  Send
+                </button>
+              </form>
+            )}
           </section>
 
           {nightRanked.length > 0 && (
@@ -220,23 +222,40 @@ export function LobbyView({
           />
 
           <div className="flex flex-col gap-1.5 pt-2">
-            {isHost && (
-              <button
-                type="button"
-                disabled={activeCount < meta.minPlayers}
-                className="btn-primary py-3.5 text-base w-full"
-                onClick={onStartGame}
-              >
-                Start {meta.name} →
-              </button>
-            )}
-            <p className="text-xs text-center text-[var(--text-muted)]">
-              {isHost
-                ? activeCount < meta.minPlayers
-                  ? `Tap Invite & QR above so at least ${meta.minPlayers} players join!`
-                  : `${activeCount} friends ready — let's play ${meta.name}!`
-                : `Waiting for host to start ${meta.name}...`}
-            </p>
+            {(() => {
+              const s = roomState.settings || {};
+              const g = roomState.game || {};
+              const relayBlocked = roomState.gameId === "ink_rush" && s.ink_mode === "relay" && activeCount < 4;
+              const activePlayers = players.filter((p) => p.connected && !p.isAudience);
+              const redCnt = activePlayers.filter((p) => (g.teams || {})[p.id] === "red").length;
+              const blueCnt = activePlayers.filter((p) => (g.teams || {})[p.id] === "blue").length;
+              const squadBlocked = roomState.gameId === "signal_grid" && activeCount >= 4 && (redCnt < 2 || blueCnt < 2);
+              const canStart = activeCount >= meta.minPlayers && !relayBlocked && !squadBlocked;
+              const blockReason = activeCount < meta.minPlayers
+                ? `Tap Invite & QR above so at least ${meta.minPlayers} players join!`
+                : relayBlocked
+                  ? "🔗 Relay Chain needs at least 4 connected players!"
+                  : squadBlocked
+                    ? "📡 Each Squad needs at least 2 players — tap Join Team or Swap Squads!"
+                    : `${activeCount} friends ready — let's play ${meta.name}!`;
+              return (
+                <>
+                  {isHost && (
+                    <button
+                      type="button"
+                      disabled={!canStart}
+                      className="btn-primary py-3.5 text-base w-full"
+                      onClick={onStartGame}
+                    >
+                      Start {meta.name} →
+                    </button>
+                  )}
+                  <p className="text-xs text-center text-[var(--text-muted)]">
+                    {isHost ? blockReason : `Waiting for host to start ${meta.name}...`}
+                  </p>
+                </>
+              );
+            })()}
           </div>
         </section>
       </div>

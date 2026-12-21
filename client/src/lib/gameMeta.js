@@ -70,7 +70,6 @@ export function getActiveModifiersList(gameId, settings = {}) {
   if (gameId === "ink_rush") {
     if (settings.ink_mode === "knockoff") mods.push("⚡ Knock-Off");
     else if (settings.ink_mode === "relay") mods.push("🔗 Relay Chain");
-    if (settings.ink_vanishing) mods.push("👻 Vanishing Ink");
     if (settings.ink_panic) mods.push("⏱️ Panic 20s");
   } else if (gameId === "hidden_mole") {
     mods.push("⚖️ Auto Roles (Civ > Imp >= White)");

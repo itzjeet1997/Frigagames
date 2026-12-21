@@ -271,7 +271,7 @@ export function generateQrSvg(text, sizePx = 200) {
     }
   }
   if (!spec) {
-    return `<div style="padding:16px;color:#fff">Link too long for QR</div>`;
+    return `<div style="padding:16px;color:#0f172a;font-size:12px;font-weight:700;text-align:center">Link too long for QR code — use Copy Link below</div>`;
   }
 
   const data = encodeByteData(bytes, spec.dataBytes);

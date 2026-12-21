@@ -4,10 +4,12 @@ import asyncio
 import math
 import random
 import re
+import secrets
 import time
+import unicodedata
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
-from friga.games.base import GamePlugin
+from friga.games.base import GamePlugin, clean_user_text
 from friga.words import collect_words, filter_family_text
 
 if TYPE_CHECKING:
@@ -22,7 +24,8 @@ KNOCKOFF_DRAW_DURATION = 35
 KNOCKOFF_VOTE_DURATION = 22
 RELAY_DRAW_DURATION = 28
 RELAY_GUESS_DURATION = 20
-MAX_ACTIONS_PER_TURN = 4000
+MAX_ACTIONS_PER_TURN = 1000
+MAX_FILLS_PER_TURN = 80
 ALLOWED_REACTIONS = {"🔥", "😂", "👏", "❤️", "🤯", "❓"}
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -33,27 +36,35 @@ def _sanitize_color(raw: Any, default: str = "#111827") -> str:
 
 
 def _safe_int(val: Any, default: int, lo: int, hi: int) -> int:
+    if isinstance(val, bool):
+        return default
     try:
-        return max(lo, min(hi, int(val)))
-    except (TypeError, ValueError):
+        num = float(val)
+        if not math.isfinite(num):
+            return default
+        return max(lo, min(hi, int(num)))
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
-def _sanitize_actions(raw_actions: Any, max_actions: int = 250) -> List[Dict[str, Any]]:
+def _sanitize_actions(raw_actions: Any, max_actions: int = 300) -> List[Dict[str, Any]]:
     """Validate client canvas actions to prevent oversized payloads or malformed strokes."""
     if not isinstance(raw_actions, list):
         return []
     clean: List[Dict[str, Any]] = []
+    fill_cnt = 0
     for item in raw_actions[:max_actions]:
         if not isinstance(item, dict):
             continue
         kind = item.get("kind")
         if kind == "fill":
-            try:
-                x = max(0, min(CANVAS_WIDTH - 1, int(item.get("x", 0))))
-                y = max(0, min(CANVAS_HEIGHT - 1, int(item.get("y", 0))))
-            except (TypeError, ValueError):
+            if fill_cnt >= MAX_FILLS_PER_TURN:
                 continue
+            x = _safe_int(item.get("x"), -1, 0, CANVAS_WIDTH - 1)
+            y = _safe_int(item.get("y"), -1, 0, CANVAS_HEIGHT - 1)
+            if x < 0 or y < 0:
+                continue
+            fill_cnt += 1
             clean.append({
                 "kind": "fill",
                 "strokeId": str(item.get("strokeId", ""))[:40],
@@ -63,20 +74,21 @@ def _sanitize_actions(raw_actions: Any, max_actions: int = 250) -> List[Dict[str
             })
         elif kind == "stroke":
             tool = "eraser" if item.get("tool") == "eraser" else "pen"
-            try:
-                size = max(2, min(48, int(item.get("size", 6))))
-            except (TypeError, ValueError):
-                size = 6
+            size = _safe_int(item.get("size"), 6, 2, 48)
             pts_raw = item.get("points", [])
             if not isinstance(pts_raw, list):
                 continue
             pts: List[List[float]] = []
-            for pt in pts_raw[:120]:
+            for pt in pts_raw[:250]:
                 if isinstance(pt, (list, tuple)) and len(pt) == 2:
                     try:
-                        px = round(max(0.0, min(float(CANVAS_WIDTH), float(pt[0]))), 1)
-                        py = round(max(0.0, min(float(CANVAS_HEIGHT), float(pt[1]))), 1)
-                    except (TypeError, ValueError):
+                        fx = float(pt[0])
+                        fy = float(pt[1])
+                        if not (math.isfinite(fx) and math.isfinite(fy)):
+                            continue
+                        px = round(max(0.0, min(float(CANVAS_WIDTH), fx)), 1)
+                        py = round(max(0.0, min(float(CANVAS_HEIGHT), fy)), 1)
+                    except (TypeError, ValueError, OverflowError):
                         continue
                     pts.append([px, py])
             if not pts:
@@ -110,7 +122,22 @@ def levenshtein(a: str, b: str) -> int:
 
 
 def normalize_guess(text: str) -> str:
-    return " ".join(text.strip().lower().split())
+    nfkd = unicodedata.normalize("NFKD", text)
+    ascii_ish = "".join(ch for ch in nfkd if not unicodedata.combining(ch) and unicodedata.category(ch) != "Cf")
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", ascii_ish.lower())
+    return " ".join(cleaned.split())
+
+
+_LEAD_PHRASE_RE = re.compile(r"^(?:its|it is|is it|this is|that is|a|an|the)\s+")
+
+
+def _strip_lead_phrases(norm_text: str) -> str:
+    cur = norm_text
+    while True:
+        nxt = _LEAD_PHRASE_RE.sub("", cur, count=1).strip()
+        if nxt == cur or not nxt:
+            return cur
+        cur = nxt
 
 
 def mask_word(word: str, revealed_indices: Set[int]) -> str:
@@ -149,6 +176,8 @@ class InkRushGame(GamePlugin):
 
         self.turn_start_ts: float = 0.0
         self.turn_duration: int = 80
+        self.panic_triggered: bool = False
+        self.panic_window: int = 20
         self.canvas_actions: List[Dict[str, Any]] = []
         self.stroke_index_by_id: Dict[str, int] = {}
         self.round_gallery: List[Dict[str, Any]] = []
@@ -159,6 +188,10 @@ class InkRushGame(GamePlugin):
 
         # Knock-Off state
         self.knockoff_submissions: Dict[str, List[Dict[str, Any]]] = {}
+        self.knockoff_drafts: Dict[str, List[Dict[str, Any]]] = {}
+        self.knockoff_draft_strokes: Dict[str, Dict[str, int]] = {}
+        self.knockoff_card_map: Dict[str, str] = {}
+        self.knockoff_pid_to_card: Dict[str, str] = {}
         self.knockoff_votes: Dict[str, str] = {}
 
         # Relay Chain state
@@ -166,6 +199,9 @@ class InkRushGame(GamePlugin):
         self.relay_step: int = 0
         self.relay_chain: List[Dict[str, Any]] = []
         self.relay_active_id: Optional[str] = None
+        self.relay_step_map: Dict[str, str] = {}
+        self.relay_votes: Dict[str, str] = {}
+        self._relay_scored: bool = False
 
         # Match stats for Podium awards
         self.first_guess_counts: Dict[str, int] = {}
@@ -178,7 +214,7 @@ class InkRushGame(GamePlugin):
         return self.room.settings
 
     def _draw_time(self) -> int:
-        return max(20, min(180, int(self._settings().get("draw_time", 80))))
+        return max(30, min(180, int(self._settings().get("draw_time", 90))))
 
     def _choice_count(self) -> int:
         return max(2, min(5, int(self._settings().get("word_choices", 3))))
@@ -187,7 +223,8 @@ class InkRushGame(GamePlugin):
         return max(0, min(4, int(self._settings().get("max_hints", 2))))
 
     async def cleanup(self) -> None:
-        if self._tick_task and not self._tick_task.done():
+        cur = asyncio.current_task()
+        if self._tick_task and not self._tick_task.done() and self._tick_task is not cur:
             self._tick_task.cancel()
             try:
                 await self._tick_task
@@ -196,59 +233,74 @@ class InkRushGame(GamePlugin):
         self._tick_task = None
 
     async def start(self) -> None:
-        await self.cleanup()
-        connected = self.room.connected_players()
-        if len(connected) < 2:
-            await self.room.broadcast({
-                "type": "system_notice",
-                "message": "Need at least 2 players to start Sketch Roulette!",
-                "tone": "warn",
-            })
+        if self._starting:
             return
+        self._starting = True
+        try:
+            await self.cleanup()
+            connected = self.room.connected_players()
+            if len(connected) < 2:
+                await self.room.broadcast({
+                    "type": "system_notice",
+                    "message": "Need at least 2 players to start Sketch Roulette!",
+                    "tone": "warn",
+                })
+                return
 
-        self.mode = str(self._settings().get("ink_mode", "classic"))
-        if self.mode not in ("classic", "knockoff", "relay"):
-            self.mode = "classic"
-        if self.mode == "knockoff" and not self.room.audience_players():
-            self.mode = "classic"
-            self.room.settings["ink_mode"] = "classic"
+            self.mode = str(self._settings().get("ink_mode", "classic"))
+            if self.mode not in ("classic", "knockoff", "relay"):
+                self.mode = "classic"
+            if self.mode == "knockoff" and not self.room.audience_players():
+                self.mode = "classic"
+                self.room.settings["ink_mode"] = "classic"
+            if self.mode == "relay" and len(connected) < 4:
+                await self.room.broadcast({
+                    "type": "system_notice",
+                    "message": "🔗 Relay Chain requires at least 4 players!",
+                    "tone": "warn",
+                })
+                return
 
-        self.total_rounds = max(1, min(10, int(self._settings().get("rounds", 3))))
-        self.current_round = 1
-        self.used_words.clear()
-        self.round_gallery.clear()
-        self.first_guess_counts.clear()
-        self.best_guess_time.clear()
-        self.drawer_total_pts.clear()
-        self.room.paused = False
+            self.phase = "starting"
+            self.clear_pause()
+            self.total_rounds = max(1, min(10, int(self._settings().get("rounds", 3))))
+            self.current_round = 1
+            self.used_words.clear()
+            self.round_gallery.clear()
+            self.first_guess_counts.clear()
+            self.best_guess_time.clear()
+            self.drawer_total_pts.clear()
 
-        self.word_pool = collect_words(self._settings().get("packs", []))
-        for p in self.room.players.values():
-            p.score = 0
-            p.guessed = False
-            p.round_points = 0
-            p.streak = 0
+            self.word_pool = collect_words(self._settings().get("packs", []))
+            for p in self.room.players.values():
+                p.score = 0
+                p.guessed = False
+                p.round_points = 0
+                p.streak = 0
 
-        await self.room.broadcast({
-            "type": "game_started",
-            "gameId": self.game_id,
-            "totalRounds": self.total_rounds,
-        })
+            await self.room.broadcast({
+                "type": "game_started",
+                "gameId": self.game_id,
+                "totalRounds": self.total_rounds,
+            })
 
-        if self.mode == "knockoff":
-            await self._start_knockoff_round()
-        elif self.mode == "relay":
-            await self._start_relay_round()
-        else:
-            self.turn_queue = [p.id for p in connected]
-            random.shuffle(self.turn_queue)
-            await self._start_next_turn()
+            if self.mode == "knockoff":
+                await self._start_knockoff_round()
+            elif self.mode == "relay":
+                await self._start_relay_round()
+            else:
+                self.turn_queue = [p.id for p in connected]
+                random.shuffle(self.turn_queue)
+                await self._start_next_turn()
 
-        self._tick_task = asyncio.create_task(self._ticker_loop())
+            self._tick_task = asyncio.create_task(self._ticker_loop())
+        finally:
+            self._starting = False
 
     async def reset_to_lobby(self) -> None:
         await self.cleanup()
         self.phase = "lobby"
+        self.clear_pause()
         self.drawer_id = None
         self.secret_word = ""
         self.word_choices = []
@@ -256,10 +308,16 @@ class InkRushGame(GamePlugin):
         self.stroke_index_by_id.clear()
         self.skip_votes.clear()
         self.knockoff_submissions.clear()
+        self.knockoff_drafts.clear()
+        self.knockoff_draft_strokes.clear()
+        self.knockoff_card_map.clear()
+        self.knockoff_pid_to_card.clear()
         self.knockoff_votes.clear()
         self.relay_chain.clear()
         self.relay_active_id = None
-        self.room.paused = False
+        self.relay_step_map.clear()
+        self.relay_votes.clear()
+        self._relay_scored = False
         for p in self.room.players.values():
             p.score = 0
             p.guessed = False
@@ -279,7 +337,12 @@ class InkRushGame(GamePlugin):
     # ---------------- KNOCK-OFF MODE (Speed-Copy) ----------------
     async def _start_knockoff_round(self) -> None:
         self.knockoff_submissions.clear()
+        self.knockoff_drafts.clear()
+        self.knockoff_draft_strokes.clear()
+        self.knockoff_card_map.clear()
+        self.knockoff_pid_to_card.clear()
         self.knockoff_votes.clear()
+        self.clear_pause()
         for p in self.room.players.values():
             p.guessed = False
             p.round_points = 0
@@ -293,10 +356,28 @@ class InkRushGame(GamePlugin):
     async def _start_knockoff_vote(self) -> None:
         if self.phase != "knockoff_draw":
             return
+        # Auto-submit any live draft strokes from players who didn't tap Lock In before Host skip / timer end
+        for p in self.room.connected_players():
+            if p.id not in self.knockoff_submissions and self.knockoff_drafts.get(p.id):
+                self.knockoff_submissions[p.id] = list(self.knockoff_drafts[p.id])[:300]
+                p.guessed = True
         if not self.knockoff_submissions:
             await self._advance_knockoff_or_finish()
             return
+        pids = list(self.knockoff_submissions.keys())
+        random.shuffle(pids)
+        self.knockoff_card_map.clear()
+        self.knockoff_pid_to_card.clear()
+        for pid in pids:
+            cid = f"k_{secrets.token_hex(3)}"
+            self.knockoff_card_map[cid] = pid
+            self.knockoff_pid_to_card[pid] = cid
+        if len(pids) == 1 and not self.room.audience_players():
+            self.phase = "knockoff_vote"
+            await self._end_knockoff_round()
+            return
         self.phase = "knockoff_vote"
+        self.clear_pause()
         self.phase_end_ts = time.monotonic() + KNOCKOFF_VOTE_DURATION
         await self.room.broadcast_state()
 
@@ -316,6 +397,8 @@ class InkRushGame(GamePlugin):
                 if votes > 0:
                     p.streak += 1
                     self.drawer_total_pts[pid] = self.drawer_total_pts.get(pid, 0) + pts
+                else:
+                    p.streak = 0
         if self.knockoff_submissions:
             best_pid = max(self.knockoff_submissions, key=lambda pid: tally.get(pid, 0))
             best_p = self.room.players.get(best_pid)
@@ -326,8 +409,30 @@ class InkRushGame(GamePlugin):
                     "drawerAvatar": best_p.avatar,
                     "actions": self.knockoff_submissions[best_pid],
                 })
+                if len(self.round_gallery) > 12:
+                    self.round_gallery.pop(0)
         self.phase = "turn_end"
+        self.clear_pause()
         self.phase_end_ts = time.monotonic() + TURN_END_DURATION
+        turn_scores = [
+            {
+                "id": p.id,
+                "name": p.name,
+                "avatar": p.avatar,
+                "roundPoints": p.round_points,
+                "totalScore": p.score,
+                "guessed": p.guessed,
+            }
+            for p in sorted(self.room.connected_players(), key=lambda x: x.score, reverse=True)
+        ]
+        await self.room.broadcast({
+            "type": "turn_ended",
+            "reason": "knockoff_done",
+            "word": self.secret_word,
+            "drawerId": None,
+            "scores": turn_scores,
+            "timeLeft": TURN_END_DURATION,
+        })
         await self.room.broadcast_state()
 
     async def _advance_knockoff_or_finish(self) -> None:
@@ -340,25 +445,37 @@ class InkRushGame(GamePlugin):
     # ---------------- RELAY CHAIN MODE (Telephone) ----------------
     async def _start_relay_round(self) -> None:
         connected = self.room.connected_players()
-        if len(connected) < 2:
+        if len(connected) < 4:
             await self._finish_match()
             return
         self.relay_order = [p.id for p in connected]
         random.shuffle(self.relay_order)
         self.relay_step = 0
+        self.relay_step_map.clear()
+        self.relay_votes.clear()
+        self._relay_scored = False
+        for p in self.room.players.values():
+            p.round_points = 0
         seed_word = self._draw_words_for_choice(1)[0]
         self.used_words.add(seed_word)
         self.secret_word = seed_word
-        self.relay_chain = [{"kind": "seed", "text": seed_word, "byName": "Prompt"}]
+        self.relay_chain = [{"stepId": "seed", "kind": "seed", "text": seed_word, "byName": "Prompt"}]
         await self._advance_relay_step()
 
     async def _advance_relay_step(self) -> None:
+        connected_ids = {p.id for p in self.room.connected_players()}
+        while self.relay_step < len(self.relay_order):
+            pid = self.relay_order[self.relay_step]
+            if pid in connected_ids:
+                break
+            self.relay_step += 1
+
         if self.relay_step >= len(self.relay_order):
             self.phase = "relay_reveal"
-            self.phase_end_ts = time.monotonic() + 8
-            for p in self.room.connected_players():
-                p.round_points = 120
-                p.score += 120
+            self.clear_pause()
+            self.relay_votes.clear()
+            self._relay_scored = False
+            self.phase_end_ts = time.monotonic() + 14
             await self.room.broadcast_state()
             return
 
@@ -366,6 +483,7 @@ class InkRushGame(GamePlugin):
         self.relay_active_id = pid
         self.canvas_actions.clear()
         self.stroke_index_by_id.clear()
+        self.clear_pause()
         is_draw_step = (self.relay_step % 2 == 0)
         if is_draw_step:
             self.drawer_id = pid
@@ -383,12 +501,33 @@ class InkRushGame(GamePlugin):
             await self.room.broadcast_state()
             await self.room.send_to(pid, {"type": "canvas_replay", "actions": self.canvas_actions})
 
+    async def _finalize_relay_reveal(self) -> None:
+        if self._relay_scored:
+            return
+        self._relay_scored = True
+        tally: Dict[str, int] = {}
+        for sid in self.relay_votes.values():
+            tally[sid] = tally.get(sid, 0) + 1
+        for sid, votes in tally.items():
+            author_id = self.relay_step_map.get(sid)
+            p = self.room.players.get(author_id or "")
+            if p and votes > 0:
+                bonus = votes * 120
+                p.round_points += bonus
+                p.score += bonus
+                self.drawer_total_pts[p.id] = self.drawer_total_pts.get(p.id, 0) + bonus
+
     async def _commit_relay_step(self, guess_text: str = "") -> None:
         p = self.room.players.get(self.relay_active_id or "")
         name = p.name if p else "Player"
         avatar = p.avatar if p else "fox"
+        step_id = f"rs_{secrets.token_hex(3)}"
+        if p:
+            self.relay_step_map[step_id] = p.id
         if self.phase == "relay_draw":
             self.relay_chain.append({
+                "stepId": step_id,
+                "authorId": p.id if p else "",
                 "kind": "draw",
                 "byName": name,
                 "byAvatar": avatar,
@@ -401,14 +540,42 @@ class InkRushGame(GamePlugin):
                     "drawerAvatar": avatar,
                     "actions": list(self.canvas_actions),
                 })
+                if len(self.round_gallery) > 12:
+                    self.round_gallery.pop(0)
         elif self.phase == "relay_guess":
             safe = bool(self._settings().get("safe_mode", False))
-            clean = filter_family_text(guess_text.strip()[:48] or "mystery doodle", safe)
+            cleaned = clean_user_text(guess_text, max_len=48) or "mystery doodle"
+            clean = filter_family_text(cleaned, safe)
+            target_norm = normalize_guess(self.secret_word)
+            guess_norm = normalize_guess(clean)
+            pts_g = 0
+            pts_d = 0
+            if target_norm and guess_norm and cleaned != "mystery doodle":
+                g_core = _strip_lead_phrases(guess_norm)
+                if g_core == target_norm or g_core.replace(" ", "") == target_norm.replace(" ", ""):
+                    pts_g, pts_d = 150, 100
+                elif len(target_norm) >= 3 and (
+                    levenshtein(g_core, target_norm) <= 2
+                    or (set(g_core.split()) & {w for w in target_norm.split() if len(w) >= 4})
+                ):
+                    pts_g, pts_d = 80, 50
+            if p and pts_g > 0:
+                p.round_points += pts_g
+                p.score += pts_g
+            prev_drawer_id = self.relay_chain[-1].get("authorId") if self.relay_chain else None
+            drawer_p = self.room.players.get(str(prev_drawer_id or ""))
+            if drawer_p and pts_d > 0:
+                drawer_p.round_points += pts_d
+                drawer_p.score += pts_d
+                self.drawer_total_pts[drawer_p.id] = self.drawer_total_pts.get(drawer_p.id, 0) + pts_d
             self.relay_chain.append({
+                "stepId": step_id,
+                "authorId": p.id if p else "",
                 "kind": "guess",
                 "byName": name,
                 "byAvatar": avatar,
                 "text": clean,
+                "points": pts_g,
             })
         self.relay_step += 1
         await self._advance_relay_step()
@@ -440,6 +607,7 @@ class InkRushGame(GamePlugin):
             p.round_points = 0
 
         self.phase = "choosing"
+        self.clear_pause()
         self.secret_word = ""
         self.revealed_indices.clear()
         self.hint_schedule.clear()
@@ -465,6 +633,9 @@ class InkRushGame(GamePlugin):
         self.used_words.add(chosen_word)
         self.word_choices = []
         self.phase = "drawing"
+        self.clear_pause()
+        self.panic_triggered = False
+        self.panic_window = 20
         self.turn_duration = self._draw_time()
         self.turn_start_ts = time.monotonic()
         self.phase_end_ts = self.turn_start_ts + self.turn_duration
@@ -497,7 +668,7 @@ class InkRushGame(GamePlugin):
         idx = random.choice(candidates)
         self.revealed_indices.add(idx)
         masked = mask_word(self.secret_word, self.revealed_indices)
-        for p in self.room.connected_players():
+        for p in self.room.connected_humans():
             if p.id != self.drawer_id:
                 await self.room.send_to(p.id, {
                     "type": "hint_update",
@@ -511,6 +682,7 @@ class InkRushGame(GamePlugin):
         if self.phase not in ("choosing", "drawing"):
             return
         self.phase = "turn_end"
+        self.clear_pause()
         self.phase_end_ts = time.monotonic() + TURN_END_DURATION
 
         for p in self.room.connected_players():
@@ -607,41 +779,55 @@ class InkRushGame(GamePlugin):
                     return
 
                 left = self._time_left()
+                snap_phase = self.phase
+                snap_round = self.current_round
+                snap_drawer = self.drawer_id
+                snap_step = self.relay_step
                 await self.room.broadcast({"type": "timer_tick", "timeLeft": left})
+                if (
+                    self.phase != snap_phase
+                    or self.current_round != snap_round
+                    or self.drawer_id != snap_drawer
+                    or self.relay_step != snap_step
+                    or self.room.paused
+                ):
+                    continue
+                left_now = self._time_left()
 
                 if self.mode == "knockoff":
-                    if self.phase == "knockoff_draw" and left <= 0:
+                    if self.phase == "knockoff_draw" and left_now <= 0:
                         await self._start_knockoff_vote()
-                    elif self.phase == "knockoff_vote" and left <= 0:
+                    elif self.phase == "knockoff_vote" and left_now <= 0:
                         await self._end_knockoff_round()
-                    elif self.phase == "turn_end" and left <= 0:
+                    elif self.phase == "turn_end" and left_now <= 0:
                         await self._advance_knockoff_or_finish()
                 elif self.mode == "relay":
-                    if self.phase in ("relay_draw", "relay_guess") and left <= 0:
+                    if self.phase in ("relay_draw", "relay_guess") and left_now <= 0:
                         await self._commit_relay_step("")
-                    elif self.phase == "relay_reveal" and left <= 0:
+                    elif self.phase == "relay_reveal" and left_now <= 0:
+                        await self._finalize_relay_reveal()
                         if self.current_round >= self.total_rounds:
                             await self._finish_match()
                         else:
                             self.current_round += 1
                             await self._start_relay_round()
                 else:
-                    if self.phase == "choosing" and left <= 0:
+                    if self.phase == "choosing" and left_now <= 0:
                         fallback = random.choice(self.word_choices) if self.word_choices else "pizza"
                         await self._begin_drawing(fallback)
                     elif self.phase == "drawing":
-                        while self.hint_schedule and left <= self.hint_schedule[0]:
+                        while self.hint_schedule and left_now <= self.hint_schedule[0]:
                             self.hint_schedule.pop(0)
                             await self._reveal_one_hint()
-                        if left <= 0:
+                        if left_now <= 0:
                             await self._end_turn("time_up")
-                    elif self.phase == "turn_end" and left <= 0:
+                    elif self.phase == "turn_end" and left_now <= 0:
                         await self._start_next_turn()
         except asyncio.CancelledError:
             return
 
     async def handle_message(self, player: "Player", msg_type: str, payload: Dict[str, Any]) -> None:
-        if msg_type == "choose_word":
+        if msg_type == "choose_word" and not player.is_audience:
             if self.phase == "choosing" and player.id == self.drawer_id:
                 word = str(payload.get("word", "")).strip().lower()
                 if word in self.word_choices:
@@ -659,22 +845,35 @@ class InkRushGame(GamePlugin):
             return
 
         if msg_type == "knockoff_vote" and self.phase == "knockoff_vote":
-            tid = str(payload.get("targetId", ""))
+            raw_tid = str(payload.get("targetId", ""))
+            tid = self.knockoff_card_map.get(raw_tid, "")
             if tid in self.knockoff_submissions and tid != player.id:
                 self.knockoff_votes[player.id] = tid
-                voters = self.room.connected_players()
-                if voters and all(p.id in self.knockoff_votes for p in voters):
+                voters = list(self.room.connected_players()) + list(self.room.audience_players())
+                eligible = [p for p in voters if p.is_audience or p.id not in self.knockoff_submissions or len(self.knockoff_submissions) >= 2]
+                if eligible and all(p.id in self.knockoff_votes for p in eligible):
                     await self._end_knockoff_round()
                 else:
                     await self.room.broadcast_state()
             return
 
-        if msg_type == "relay_submit":
+        if msg_type == "relay_submit" and not player.is_audience:
             if player.id == self.relay_active_id and self.phase in ("relay_draw", "relay_guess"):
-                await self._commit_relay_step(str(payload.get("text", "")))
+                await self._commit_relay_step(str(payload.get("text", "") or ""))
             return
 
-        if msg_type in ("draw_stroke", "draw_fill", "draw_undo", "draw_clear"):
+        if msg_type == "relay_vote" and self.phase == "relay_reveal":
+            step_id = str(payload.get("stepId", ""))
+            author_id = self.relay_step_map.get(step_id)
+            if author_id and author_id != player.id:
+                self.relay_votes[player.id] = step_id
+                await self.room.broadcast_state()
+            return
+
+        if msg_type in ("draw_stroke", "draw_fill", "draw_undo", "draw_clear") and not player.is_audience:
+            if self.phase == "knockoff_draw" and player.id not in self.knockoff_submissions:
+                self._handle_knockoff_draft(player.id, msg_type, payload)
+                return
             allowed_draw = (
                 (self.phase == "drawing" and player.id == self.drawer_id)
                 or (self.phase == "relay_draw" and player.id == self.relay_active_id)
@@ -685,7 +884,7 @@ class InkRushGame(GamePlugin):
             return
 
         if msg_type == "guess_chat":
-            await self._handle_chat(player, str(payload.get("text", "")))
+            await self._handle_chat(player, str(payload.get("text", "") or ""))
             return
 
         if msg_type == "reaction":
@@ -701,7 +900,7 @@ class InkRushGame(GamePlugin):
                 })
             return
 
-        if msg_type == "skip_turn":
+        if msg_type == "skip_turn" and not player.is_audience:
             if self.phase in ("choosing", "drawing"):
                 if player.is_host or player.id == self.drawer_id:
                     await self.room.broadcast({
@@ -713,7 +912,7 @@ class InkRushGame(GamePlugin):
                 else:
                     self.skip_votes.add(player.id)
                     players = self.room.connected_players()
-                    needed = max(2, math.ceil(len(players) / 2))
+                    needed = 1 if len(players) <= 2 else max(2, math.ceil(len(players) / 2))
                     await self.room.broadcast({
                         "type": "skip_vote_update",
                         "votes": len(self.skip_votes),
@@ -729,6 +928,7 @@ class InkRushGame(GamePlugin):
             return
 
         if msg_type == "host_next_phase" and player.is_host:
+            self.clear_pause()
             if self.mode == "knockoff":
                 if self.phase == "knockoff_draw":
                     await self._start_knockoff_vote()
@@ -740,6 +940,7 @@ class InkRushGame(GamePlugin):
                 if self.phase in ("relay_draw", "relay_guess"):
                     await self._commit_relay_step("")
                 elif self.phase == "relay_reveal":
+                    await self._finalize_relay_reveal()
                     if self.current_round >= self.total_rounds:
                         await self._finish_match()
                     else:
@@ -759,6 +960,79 @@ class InkRushGame(GamePlugin):
             if player.is_host and self.phase == "podium":
                 await self.reset_to_lobby()
             return
+
+    def _handle_knockoff_draft(self, player_id: str, msg_type: str, payload: Dict[str, Any]) -> None:
+        draft = self.knockoff_drafts.setdefault(player_id, [])
+        stroke_map = self.knockoff_draft_strokes.setdefault(player_id, {})
+        if msg_type == "draw_clear":
+            draft.clear()
+            stroke_map.clear()
+            return
+        if msg_type == "draw_undo":
+            if draft:
+                removed = draft.pop()
+                sid = removed.get("strokeId")
+                if sid and sid in stroke_map:
+                    del stroke_map[sid]
+            return
+        if len(draft) >= 300:
+            return
+        if msg_type == "draw_fill":
+            if sum(1 for a in draft if a.get("kind") == "fill") >= MAX_FILLS_PER_TURN:
+                return
+            x = _safe_int(payload.get("x"), -1, 0, CANVAS_WIDTH - 1)
+            y = _safe_int(payload.get("y"), -1, 0, CANVAS_HEIGHT - 1)
+            if x < 0 or y < 0:
+                return
+            draft.append({
+                "kind": "fill",
+                "strokeId": str(payload.get("strokeId", ""))[:40],
+                "x": x,
+                "y": y,
+                "color": _sanitize_color(payload.get("color")),
+            })
+            return
+        if msg_type == "draw_stroke":
+            stroke_id = str(payload.get("strokeId", ""))[:40]
+            tool = "eraser" if payload.get("tool") == "eraser" else "pen"
+            color = "#ffffff" if tool == "eraser" else _sanitize_color(payload.get("color"))
+            size = _safe_int(payload.get("size"), 4, 2, 48)
+            raw_points = payload.get("points", [])
+            if not isinstance(raw_points, list) or not raw_points:
+                return
+            clean_points = []
+            for pt in raw_points[:120]:
+                if isinstance(pt, (list, tuple)) and len(pt) == 2:
+                    try:
+                        fx = float(pt[0])
+                        fy = float(pt[1])
+                        if not (math.isfinite(fx) and math.isfinite(fy)):
+                            continue
+                        clean_points.append([
+                            round(max(0.0, min(float(CANVAS_WIDTH), fx)), 1),
+                            round(max(0.0, min(float(CANVAS_HEIGHT), fy)), 1),
+                        ])
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+            if not clean_points:
+                return
+            if stroke_id and stroke_id in stroke_map:
+                idx = stroke_map[stroke_id]
+                if 0 <= idx < len(draft) and draft[idx].get("kind") == "stroke":
+                    cur_pts = draft[idx]["points"]
+                    if len(cur_pts) < 250:
+                        cur_pts.extend(clean_points)
+            else:
+                if stroke_id:
+                    stroke_map[stroke_id] = len(draft)
+                draft.append({
+                    "kind": "stroke",
+                    "strokeId": stroke_id,
+                    "tool": tool,
+                    "color": color,
+                    "size": size,
+                    "points": clean_points,
+                })
 
     async def _handle_draw_event(self, player: "Player", msg_type: str, payload: Dict[str, Any]) -> None:
         relay_private = (self.phase == "relay_draw")
@@ -787,6 +1061,8 @@ class InkRushGame(GamePlugin):
             return
 
         if msg_type == "draw_fill":
+            if sum(1 for a in self.canvas_actions if a.get("kind") == "fill") >= MAX_FILLS_PER_TURN:
+                return
             x = _safe_int(payload.get("x"), 0, 0, CANVAS_WIDTH - 1)
             y = _safe_int(payload.get("y"), 0, 0, CANVAS_HEIGHT - 1)
             color = _sanitize_color(payload.get("color"))
@@ -810,9 +1086,13 @@ class InkRushGame(GamePlugin):
             for pt in raw_points[:120]:
                 if isinstance(pt, (list, tuple)) and len(pt) == 2:
                     try:
-                        px = round(max(0.0, min(float(CANVAS_WIDTH), float(pt[0]))), 1)
-                        py = round(max(0.0, min(float(CANVAS_HEIGHT), float(pt[1]))), 1)
-                    except (TypeError, ValueError):
+                        fx = float(pt[0])
+                        fy = float(pt[1])
+                        if not (math.isfinite(fx) and math.isfinite(fy)):
+                            continue
+                        px = round(max(0.0, min(float(CANVAS_WIDTH), fx)), 1)
+                        py = round(max(0.0, min(float(CANVAS_HEIGHT), fy)), 1)
+                    except (TypeError, ValueError, OverflowError):
                         continue
                     clean_points.append([px, py])
             if not clean_points:
@@ -820,9 +1100,9 @@ class InkRushGame(GamePlugin):
 
             if stroke_id and stroke_id in self.stroke_index_by_id:
                 idx = self.stroke_index_by_id[stroke_id]
-                if 0 <= idx < len(self.canvas_actions):
+                if 0 <= idx < len(self.canvas_actions) and self.canvas_actions[idx].get("kind") == "stroke":
                     cur_pts = self.canvas_actions[idx]["points"]
-                    if len(cur_pts) < 2000:
+                    if len(cur_pts) < 1200:
                         cur_pts.extend(clean_points)
             else:
                 action = {
@@ -850,28 +1130,57 @@ class InkRushGame(GamePlugin):
 
     async def _handle_chat(self, player: "Player", raw_text: str) -> None:
         safe = bool(self._settings().get("safe_mode", False))
-        text = filter_family_text(raw_text.strip(), safe)
+        cleaned_raw = clean_user_text(raw_text, max_len=120)
+        text = filter_family_text(cleaned_raw, safe)
         if not text:
             return
-        text = text[:120]
+
+        norm_guess = normalize_guess(cleaned_raw)
+        norm_secret = normalize_guess(self.secret_word)
+        collapsed_guess = norm_guess.replace(" ", "")
+        collapsed_secret = norm_secret.replace(" ", "")
 
         if self.phase != "drawing":
+            safe_out = text
+            if (
+                self.phase == "relay_draw"
+                and player.id == self.relay_active_id
+                and norm_secret
+                and (norm_secret in norm_guess or (collapsed_secret and collapsed_secret in collapsed_guess))
+            ):
+                safe_out = "🤫 [word hidden]"
             await self.room.broadcast({
                 "type": "chat_message",
                 "playerId": player.id,
                 "playerName": player.name,
                 "avatar": player.avatar,
-                "text": text,
+                "text": safe_out,
                 "kind": "normal",
             })
             return
 
-        norm_guess = normalize_guess(raw_text)
-        norm_secret = normalize_guess(self.secret_word)
+        if getattr(self.room, "paused", False):
+            safe_paused = text
+            if (
+                self.phase in ("drawing", "relay_draw")
+                and (player.id == self.drawer_id or player.id == self.relay_active_id or player.guessed or player.is_audience)
+                and norm_secret
+                and (norm_secret in norm_guess or (collapsed_secret and collapsed_secret in collapsed_guess))
+            ):
+                safe_paused = "🤫 [word hidden]"
+            await self.room.broadcast({
+                "type": "chat_message",
+                "playerId": player.id,
+                "playerName": player.name,
+                "avatar": player.avatar,
+                "text": safe_paused,
+                "kind": "normal",
+            })
+            return
 
         if player.id == self.drawer_id or player.guessed or player.is_audience:
             safe_text = text
-            if norm_secret and norm_secret in norm_guess:
+            if norm_secret and (norm_secret in norm_guess or (collapsed_secret and collapsed_secret in collapsed_guess)):
                 safe_text = "🤫 [word hidden]"
             await self.room.broadcast({
                 "type": "chat_message",
@@ -883,7 +1192,9 @@ class InkRushGame(GamePlugin):
             })
             return
 
-        if norm_guess == norm_secret or (norm_secret and norm_guess.replace(" ", "") == norm_secret.replace(" ", "")):
+        guess_core = norm_guess if norm_secret.startswith(("a ", "an ", "the ", "its ", "it is ", "is it ", "this is ")) else _strip_lead_phrases(norm_guess)
+        core_collapsed = guess_core.replace(" ", "")
+        if guess_core == norm_secret or (collapsed_secret and core_collapsed == collapsed_secret):
             player.guessed = True
             player.streak += 1
             self.guess_order.append(player.id)
@@ -897,12 +1208,20 @@ class InkRushGame(GamePlugin):
                 self.first_guess_counts[player.id] = self.first_guess_counts.get(player.id, 0) + 1
             first_bonus = 50 if is_first else 0
             streak_bonus = min(100, (player.streak - 1) * 25)
-            points = 100 + int(400 * (time_left / max(1, self.turn_duration))) + first_bonus + streak_bonus
+            if not is_first and self.panic_triggered:
+                speed_ratio = min(0.85, time_left / max(1, self.panic_window))
+            else:
+                speed_ratio = time_left / max(1, self.turn_duration)
+            points = 100 + int(400 * speed_ratio) + first_bonus + streak_bonus
             player.round_points += points
             player.score += points
 
             if is_first and self._settings().get("ink_panic") and time_left > 20:
+                self.panic_triggered = True
+                self.panic_window = 20
                 self.phase_end_ts = time.monotonic() + 20
+                # Trim queued hints so panic doesn't reveal all remaining letters at once
+                self.hint_schedule = [10] if self.hint_schedule else []
                 await self.room.broadcast({
                     "type": "system_notice",
                     "message": "⚡ Panic Mode! Clock dropped to 20s!",
@@ -934,8 +1253,19 @@ class InkRushGame(GamePlugin):
                 await self.room.broadcast_state()
             return
 
-        if len(norm_secret) >= 3 and len(norm_guess) >= 2:
-            dist = levenshtein(norm_guess, norm_secret)
+        if norm_secret and (
+            re.search(rf"\b{re.escape(norm_secret)}\b", norm_guess)
+            or (collapsed_secret and len(collapsed_secret) >= 3 and collapsed_secret in collapsed_guess)
+        ):
+            await self.room.send_to(player.id, {
+                "type": "system_notice",
+                "message": "🤫 Keep direct answers as a clean guess — message hidden to prevent spoilers!",
+                "tone": "info",
+            })
+            return
+
+        if len(norm_secret) >= 3 and len(guess_core) >= 2:
+            dist = levenshtein(guess_core, norm_secret)
             threshold = 2 if len(norm_secret) >= 6 else 1
             if dist <= threshold:
                 await self.room.send_to(player.id, {
@@ -954,6 +1284,7 @@ class InkRushGame(GamePlugin):
         })
 
     async def on_spectator_join(self, ws: "WebSocketConnection") -> None:
+        await super().on_spectator_join(ws)
         if self.phase == "drawing":
             await ws.send_json({"type": "canvas_replay", "actions": self.canvas_actions})
 
@@ -968,7 +1299,7 @@ class InkRushGame(GamePlugin):
                     "type": "secret_word",
                     "word": self.secret_word,
                 })
-        elif self.phase == "relay_guess" and player.id == self.relay_active_id:
+        elif self.phase in ("relay_draw", "relay_guess") and player.id == self.relay_active_id:
             await self.room.send_to(player.id, {
                 "type": "canvas_replay",
                 "actions": self.canvas_actions,
@@ -987,7 +1318,10 @@ class InkRushGame(GamePlugin):
             return
         connected = self.room.connected_players()
         if len(connected) < 2 and self.phase not in ("lobby", "podium"):
-            await self.reset_to_lobby()
+            if self.phase == "turn_end" and self.current_round >= self.total_rounds:
+                await self._finish_match()
+            else:
+                await self.reset_to_lobby()
             return
         if self.phase in ("choosing", "drawing"):
             if player.id == self.drawer_id:
@@ -1008,7 +1342,9 @@ class InkRushGame(GamePlugin):
             if all(p.id in self.knockoff_submissions for p in connected):
                 await self._start_knockoff_vote()
         elif self.phase == "knockoff_vote":
-            if connected and all(p.id in self.knockoff_votes for p in connected):
+            voters = list(connected) + list(self.room.audience_players())
+            eligible = [p for p in voters if p.is_audience or p.id not in self.knockoff_submissions or len(self.knockoff_submissions) >= 2]
+            if eligible and all(p.id in self.knockoff_votes for p in eligible):
                 await self._end_knockoff_round()
         elif self.phase in ("relay_draw", "relay_guess") and player.id == self.relay_active_id:
             await self._commit_relay_step("")
@@ -1017,8 +1353,7 @@ class InkRushGame(GamePlugin):
         can_see_word = (
             viewer.id == self.drawer_id
             or viewer.guessed
-            or self.phase in ("turn_end", "podium")
-            or (self.phase == "knockoff_draw")
+            or self.phase in ("turn_end", "podium", "knockoff_draw", "knockoff_vote")
             or (self.phase == "relay_draw" and viewer.id == self.relay_active_id)
         )
         word_display = ""
@@ -1031,14 +1366,35 @@ class InkRushGame(GamePlugin):
 
         knockoff_cards = []
         if self.phase == "knockoff_vote":
-            for pid, acts in self.knockoff_submissions.items():
+            ordered_cids = list(self.knockoff_card_map.keys())
+            if not ordered_cids:
+                ordered_cids = list(self.knockoff_submissions.keys())
+            for cid in ordered_cids:
+                pid = self.knockoff_card_map.get(cid, cid)
+                acts = self.knockoff_submissions.get(pid)
+                if acts is None:
+                    continue
                 knockoff_cards.append({
-                    "id": pid,
+                    "id": cid,
                     "authorName": None,
                     "actions": acts,
                     "isSelf": pid == viewer.id,
                     "votedByYou": self.knockoff_votes.get(viewer.id) == pid,
                 })
+
+        relay_public = []
+        if self.phase == "relay_reveal":
+            vote_tally: Dict[str, int] = {}
+            for sid in self.relay_votes.values():
+                vote_tally[sid] = vote_tally.get(sid, 0) + 1
+            for item in self.relay_chain:
+                sid = item.get("stepId", "")
+                author_id = item.get("authorId", "")
+                entry = {k: v for k, v in item.items() if k != "authorId"}
+                entry["isSelf"] = bool(author_id and author_id == viewer.id)
+                entry["votes"] = vote_tally.get(sid, 0)
+                entry["votedByYou"] = self.relay_votes.get(viewer.id) == sid
+                relay_public.append(entry)
 
         return {
             "gameId": self.game_id,
@@ -1052,13 +1408,12 @@ class InkRushGame(GamePlugin):
             "drawTime": self._draw_time(),
             "maskedWord": word_display,
             "wordLength": len(self.secret_word.replace(" ", "")) if self.secret_word else 0,
-            "vanishingInk": bool(self._settings().get("ink_vanishing", False)),
             "panicMode": bool(self._settings().get("ink_panic", False)),
             "knockoffSubmitted": viewer.id in self.knockoff_submissions,
             "knockoffCards": knockoff_cards,
             "relayActiveId": self.relay_active_id,
             "relayWord": self.secret_word if (self.phase == "relay_draw" and viewer.id == self.relay_active_id) else "",
-            "relayChain": self.relay_chain if self.phase == "relay_reveal" else [],
+            "relayChain": relay_public,
             "skipVotes": len(self.skip_votes),
-            "skipNeeded": max(2, math.ceil(max(1, len(self.room.connected_players())) / 2)),
+            "skipNeeded": 1 if len(self.room.connected_players()) <= 2 else max(2, math.ceil(max(1, len(self.room.connected_players())) / 2)),
         }
