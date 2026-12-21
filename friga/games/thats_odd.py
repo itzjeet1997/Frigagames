@@ -49,6 +49,70 @@ def _answers_similar(a: str, b: str) -> bool:
     return False
 
 
+ODD_TIER_THEMES: List[Dict[str, Any]] = [
+    {
+        "id": "oddball",
+        "name": "Twist & Oddball",
+        "tiers": {
+            "most_weird": "🦄 Pure Oddball",
+            "weird": "🌀 Plot Twist",
+            "clever": "💡 Fresh Spin",
+            "safe": "🙂 Played Safe",
+            "common": "🐑 Too Obvious",
+            "irrelevant": "❌ Way Off",
+        },
+    },
+    {
+        "id": "spice",
+        "name": "Spice Meter",
+        "tiers": {
+            "most_weird": "🌋 Extra Spicy",
+            "weird": "🌶️ Hot Take",
+            "clever": "✨ Light Zest",
+            "safe": "🥛 Mild & Safe",
+            "common": "🍞 Plain Toast",
+            "irrelevant": "🧊 Ice Cold",
+        },
+    },
+    {
+        "id": "ladder",
+        "name": "Oddity Ladder",
+        "tiers": {
+            "most_weird": "🤯 Mind-Bender",
+            "weird": "🤪 Oddly Good",
+            "clever": "🎨 Original",
+            "safe": "🤷 Basic",
+            "common": "👯 Twin Mind",
+            "irrelevant": "🚫 Miss",
+        },
+    },
+    {
+        "id": "arcade",
+        "name": "Arcade Ranks",
+        "tiers": {
+            "most_weird": "👑 Legend",
+            "weird": "⚡ Wild Card",
+            "clever": "🎯 Sharp",
+            "safe": "🧱 Standard",
+            "common": "😴 NPC",
+            "irrelevant": "💥 Zero Hit",
+        },
+    },
+    {
+        "id": "kitchen",
+        "name": "Secret Sauce",
+        "tiers": {
+            "most_weird": "👨‍🍳 Masterpiece",
+            "weird": "🔮 Secret Sauce",
+            "clever": "🍯 Tasty Twist",
+            "safe": "🥣 Home Style",
+            "common": "🍚 Plain Rice",
+            "irrelevant": "🗑️ Burnt!",
+        },
+    },
+]
+
+
 class ThatsOddGame(GamePlugin):
     """Prompt -> Answer -> Relevance & Weirdness Vote -> Reveal."""
 
@@ -78,6 +142,7 @@ class ThatsOddGame(GamePlugin):
         self.ai_top_counts: Dict[str, int] = {}
         self.common_counts: Dict[str, int] = {}
         self.judge_provider: str = configured_provider_label()
+        self.tier_theme: Dict[str, Any] = random.choice(ODD_TIER_THEMES)
 
         self._tick_task: Optional[asyncio.Task] = None
         self._judge_task: Optional[asyncio.Task] = None
@@ -123,6 +188,8 @@ class ThatsOddGame(GamePlugin):
             self.ai_top_counts.clear()
             self.common_counts.clear()
             self.judge_provider = configured_provider_label()
+            other_themes = [t for t in ODD_TIER_THEMES if t["id"] != self.tier_theme.get("id")]
+            self.tier_theme = random.choice(other_themes or ODD_TIER_THEMES)
             for p in self.room.players.values():
                 p.score = 0
                 p.round_points = 0
@@ -321,8 +388,8 @@ class ThatsOddGame(GamePlugin):
         for pid, ans in self.answers.items():
             v = verdicts.get(pid, {})
             is_common = bool(v.get("isCommon", ans.get("isCommon", False)))
-            tier = str(v.get("tier", "unique"))
-            pts = int(v.get("points", 140))
+            tier = str(v.get("tier", "clever"))
+            pts = max(0, min(100, int(v.get("points", 50))))
 
             ans["isCommon"] = is_common
             ans["tier"] = tier
@@ -330,21 +397,18 @@ class ThatsOddGame(GamePlugin):
             ans["votes"] = 0
             ans["offtopicFlags"] = 0
             ans["aiComment"] = str(v.get("aiComment", ""))
-            ans["creativity"] = int(v.get("creativity", 0))
+            ans["creativity"] = int(v.get("creativity", pts))
             ans["relevance"] = int(v.get("relevance", 0))
 
             if tier == "common":
                 self.common_counts[pid] = self.common_counts.get(pid, 0) + 1
-            elif tier == "out_of_box":
+            elif tier in ("weird", "most_weird"):
                 self.ai_top_counts[pid] = self.ai_top_counts.get(pid, 0) + 1
 
             player = self.room.players.get(pid)
             if player:
-                if tier in ("unique", "out_of_box"):
+                if tier in ("clever", "weird", "most_weird"):
                     player.streak += 1
-                    streak_bonus = min(120, (player.streak - 1) * 40)
-                    pts += streak_bonus
-                    ans["points"] = pts
                 else:
                     player.streak = 0
                 player.round_points = pts
@@ -419,17 +483,23 @@ class ThatsOddGame(GamePlugin):
             pid = max(self.ai_top_counts, key=self.ai_top_counts.get)  # type: ignore[arg-type]
             p = self.room.players.get(pid)
             if p:
+                top_badge = self.tier_theme.get("tiers", {}).get("most_weird", "🤖 AI Genius")
                 awards.append({
-                    "badge": "🤖 AI Genius",
+                    "badge": top_badge,
                     "winner": p.name,
-                    "detail": f"{self.ai_top_counts[pid]} Out-of-the-Box AI picks",
+                    "detail": f"{self.ai_top_counts[pid]} top-tier AI picks",
                 })
         if self.common_counts:
             pid = max(self.common_counts, key=self.common_counts.get)  # type: ignore[arg-type]
             p = self.room.players.get(pid)
             if p:
+                common_badge = (
+                    self.tier_theme.get("tiers", {}).get("common", "🐑 Hivemind Twin")
+                    if self._is_ai_mode()
+                    else "🐑 Hivemind Twin"
+                )
                 awards.append({
-                    "badge": "🐑 Hivemind Twin",
+                    "badge": common_badge,
                     "winner": p.name,
                     "detail": f"{self.common_counts[pid]} common answers",
                 })
@@ -620,6 +690,7 @@ class ThatsOddGame(GamePlugin):
             "mode": "ai" if self._is_ai_mode() else "vote",
             "judgeProvider": self.judge_provider,
             "aiConfigured": configured_provider_label() != "smart",
+            "tierTheme": self.tier_theme,
             "phase": self.phase,
             "currentRound": self.current_round,
             "totalRounds": self.total_rounds,

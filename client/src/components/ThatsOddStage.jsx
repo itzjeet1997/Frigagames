@@ -9,7 +9,9 @@ export function ThatsOddStage({ roomState, sendWs }) {
   const hasCrowd = Boolean(g.hasCrowd || players.some((p) => p.connected && p.isAudience));
   const isAiMode = g.mode !== "vote";
   const totalV = Math.max(1, Number(g.totalVotes || 0));
-  const maxAiPts = Math.max(100, ...(g.cards || []).map((c) => Number(c.points || 0)));
+  const maxAiPts = 100;
+  const themeTiers = g.tierTheme?.tiers || {};
+  const themeName = g.tierTheme?.name || "Twist & Oddball";
   const providerTitle =
     g.judgeProvider === "gemini"
       ? "Gemini AI Judge"
@@ -53,7 +55,9 @@ export function ThatsOddStage({ roomState, sendWs }) {
           ) : (
             <>
               <p className="text-xs text-[var(--text-muted)]">
-                Type a relevant answer — obvious ones earn less, clever &amp; weird ones score big!
+                {isAiMode
+                  ? `${themeTiers.most_weird || "🦄 Pure Oddball"} (81–100) → ${themeTiers.common || "🐑 Too Obvious"} (1–20) · ${themeTiers.irrelevant || "❌ Way Off"} = 0`
+                  : "Type a relevant answer — obvious ones earn less, clever & weird ones score big!"}
               </p>
               <form
                 className="flex w-full max-w-md gap-2"
@@ -98,33 +102,44 @@ export function ThatsOddStage({ roomState, sendWs }) {
             {g.phase === "voting"
               ? "Pick the most Out-of-the-Box relevant answer 🔥 (or flag off-topic ❌)"
               : isAiMode
-                ? `🤖 ${providerTitle} Verdict — Common vs Out-of-the-Box!`
+                ? `🤖 ${providerTitle} · ${themeName} (Scored /100)`
                 : "Round Results — Common vs Out-of-the-Box!"}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {(g.cards || []).map((card) => {
               const tierLabels = {
+                most_weird: themeTiers.most_weird || "🦄 Pure Oddball",
+                weird: themeTiers.weird || "🌀 Plot Twist",
+                clever: themeTiers.clever || "💡 Fresh Spin",
+                safe: themeTiers.safe || "🙂 Played Safe",
+                common: isAiMode ? themeTiers.common || "🐑 Too Obvious" : "🐑 Common Mind",
+                irrelevant: themeTiers.irrelevant || "❌ Way Off",
                 out_of_box: "🤯 Out-of-the-Box!",
                 unique: "✨ Creative & Unique",
-                common: "🐑 Common Mind",
                 offtopic: "❌ Off-Topic",
               };
+              const isTopTier = card.tier === "most_weird" || card.tier === "weird" || card.tier === "out_of_box";
+              const isZeroTier = card.tier === "irrelevant" || card.tier === "offtopic";
               return (
                 <div
                   key={card.id}
                   className={`glass-card p-3.5 flex flex-col gap-2 border ${
                     card.votedByYou
                       ? "border-indigo-500 ring-2 ring-indigo-500/30"
-                      : card.tier === "out_of_box"
+                      : isTopTier
                         ? "border-amber-400"
-                        : card.tier === "offtopic"
+                        : isZeroTier
                           ? "opacity-65"
                           : ""
                   }`}
                 >
                   <div className="flex justify-between items-center gap-2 text-xs font-bold text-[var(--text-muted)]">
                     <span className="truncate min-w-0">{card.authorName || card.label}</span>
-                    {card.isCommon && <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 shrink-0">🐑 Common</span>}
+                    {card.isCommon && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 shrink-0">
+                        {isAiMode ? themeTiers.common || "🐑 Too Obvious" : "🐑 Common"}
+                      </span>
+                    )}
                   </div>
                   <div className="text-base font-extrabold leading-[1.3] break-words [overflow-wrap:anywhere]">{card.text}</div>
 
@@ -164,7 +179,7 @@ export function ThatsOddStage({ roomState, sendWs }) {
                       <div className="flex justify-between items-center text-xs">
                         <span className="font-semibold text-[var(--text-muted)]">{tierLabels[card.tier] || ""}</span>
                         <strong className={`text-sm ${card.points > 0 ? "text-emerald-500" : "text-rose-500"}`}>
-                          +{card.points}
+                          {isAiMode ? `${card.points}/100` : `+${card.points}`}
                         </strong>
                       </div>
                       {isAiMode && card.aiComment && (
@@ -207,17 +222,19 @@ export function ThatsOddStage({ roomState, sendWs }) {
                       <div className="h-3 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
                         <div
                           className={`h-full rounded-full ${
-                            card.tier === "out_of_box"
+                            card.tier === "most_weird" || card.tier === "weird" || card.tier === "out_of_box"
                               ? "bg-gradient-to-r from-amber-400 to-pink-500"
-                              : card.tier === "offtopic"
+                              : card.tier === "irrelevant" || card.tier === "offtopic"
                                 ? "bg-rose-500/70"
-                                : "bg-gradient-to-r from-indigo-500 to-pink-500"
+                                : card.tier === "clever"
+                                  ? "bg-gradient-to-r from-emerald-400 to-cyan-500"
+                                  : "bg-gradient-to-r from-indigo-500 to-pink-500"
                           }`}
                           style={{ width: `${Math.max(4, pct)}%` }}
                         />
                       </div>
                       <span className="font-bold text-[var(--text-muted)]">
-                        {isAiMode ? `+${card.points || 0} pts` : `${card.votes || 0} (${pct}%)`}
+                        {isAiMode ? `${card.points || 0}/100` : `${card.votes || 0} (${pct}%)`}
                       </span>
                     </div>
                   );

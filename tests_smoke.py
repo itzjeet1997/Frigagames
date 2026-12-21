@@ -1211,32 +1211,48 @@ async def run_tests() -> None:
     await ai1.send_json({"type": "start_game"})
     st_ai_ans = await ai1.recv_state(lambda m: m["game"]["phase"] == "answering")
     assert st_ai_ans["game"]["mode"] == "ai"
+    tt = st_ai_ans["game"]["tierTheme"]
+    assert set(tt["tiers"].keys()) == {"most_weird", "weird", "clever", "safe", "common", "irrelevant"}
     await ai1.send_json({"type": "odd_submit_answer", "text": "bike"})
     await ai2.send_json({"type": "odd_submit_answer", "text": "bicycle"})
     await ai3.send_json({"type": "odd_submit_answer", "text": "asdfghjkl"})
     st_ai_rev = await ai1.recv_state(lambda m: m["game"]["phase"] == "reveal")
     by_txt = {c["text"]: c for c in st_ai_rev["game"]["cards"]}
     assert by_txt["bike"]["isCommon"] and by_txt["bicycle"]["isCommon"], "Semantic synonyms should share common tier"
-    assert by_txt["asdfghjkl"]["tier"] == "offtopic" and by_txt["asdfghjkl"]["points"] == 0
+    assert 1 <= by_txt["bike"]["points"] <= 20 and 1 <= by_txt["bicycle"]["points"] <= 20
+    assert by_txt["asdfghjkl"]["tier"] == "irrelevant" and by_txt["asdfghjkl"]["points"] == 0
     assert all(bool(c.get("aiComment")) for c in st_ai_rev["game"]["cards"])
 
-    # Structured LLM output clamping & injection hardening test
+    # Structured LLM output clamping across 0..100 scale (5 relevant tiers + Irrelevant=0)
     mock_items = [
         {"pid": "p1", "alias": "a0", "text": "pizza", "norm": "pizza", "isCommon": False},
         {"pid": "p2", "alias": "a1", "text": "pepperoni slice", "norm": "pepperoni slice", "isCommon": False},
-        {"pid": "p3", "alias": "a2", "text": "laser submarine", "norm": "laser submarine", "isCommon": False},
+        {"pid": "p3", "alias": "a2", "text": "shopping cart", "norm": "shopping cart", "isCommon": False},
+        {"pid": "p4", "alias": "a3", "text": "rolling desk chair", "norm": "rolling desk chair", "isCommon": False},
+        {"pid": "p5", "alias": "a4", "text": "runaway suitcase", "norm": "runaway suitcase", "isCommon": False},
+        {"pid": "p6", "alias": "a5", "text": "sushi conveyor belt", "norm": "sushi conveyor belt", "isCommon": False},
+        {"pid": "p7", "alias": "a6", "text": "banana", "norm": "banana", "isCommon": False},
     ]
     mock_llm = {
         "results": [
-            {"id": "a0", "commonGroup": "pizza", "relevance": 90, "creativity": 9999, "quip": "<b>Nice</b>"},
-            {"id": "a1", "commonGroup": "pizza", "relevance": 85, "creativity": 40, "quip": "Same dish"},
-            {"id": "a2", "commonGroup": "none", "relevance": 95, "creativity": 92, "quip": "Brilliant chaos!"},
+            {"id": "a0", "commonGroup": "pizza", "tier": "most_weird", "score": 9999, "quip": "<b>Nice</b>"},
+            {"id": "a1", "commonGroup": "pizza", "tier": "clever", "score": 55, "quip": "Same dish"},
+            {"id": "a2", "commonGroup": "none", "tier": "safe", "score": 34, "quip": "Predictable"},
+            {"id": "a3", "commonGroup": "none", "tier": "clever", "score": 54, "quip": "Smart angle"},
+            {"id": "a4", "commonGroup": "none", "tier": "weird", "score": 76, "quip": "Oddly hilarious"},
+            {"id": "a5", "commonGroup": "none", "tier": "most_weird", "score": 9999, "quip": "Pure genius!"},
+            {"id": "a6", "commonGroup": "none", "tier": "irrelevant", "score": 45, "quip": "Zero wheels!"},
         ]
     }
     verdicts, prov = _compute_scores_from_judgement(mock_items, mock_llm, "gemini", safe_mode=False)
     assert prov == "gemini"
-    assert verdicts["p1"]["tier"] == "common" and verdicts["p2"]["tier"] == "common"
-    assert verdicts["p3"]["tier"] == "out_of_box" and 210 <= verdicts["p3"]["points"] <= 300
+    assert verdicts["p1"]["tier"] == "common" and 1 <= verdicts["p1"]["points"] <= 20
+    assert verdicts["p2"]["tier"] == "common" and 1 <= verdicts["p2"]["points"] <= 20
+    assert verdicts["p3"]["tier"] == "safe" and 21 <= verdicts["p3"]["points"] <= 40
+    assert verdicts["p4"]["tier"] == "clever" and 41 <= verdicts["p4"]["points"] <= 60
+    assert verdicts["p5"]["tier"] == "weird" and 61 <= verdicts["p5"]["points"] <= 80
+    assert verdicts["p6"]["tier"] == "most_weird" and verdicts["p6"]["points"] == 100
+    assert verdicts["p7"]["tier"] == "irrelevant" and verdicts["p7"]["points"] == 0
     assert "<" not in verdicts["p1"]["aiComment"]
     # Verify env secrets never appear in serialized room state
     prev_k = os.environ.get("GEMINI_API_KEY")

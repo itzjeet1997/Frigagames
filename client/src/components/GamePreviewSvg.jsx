@@ -80,7 +80,7 @@ function PreviewThatsOdd() {
         <text x="65" y="79" textAnchor="middle" fontSize="14" fontWeight="900" fill="var(--text-main)">CAR</text>
         <g className="gp-odd-lock">
           <rect x="23" y="98" width="84" height="24" rx="9" fill="rgba(100,116,139,0.16)" stroke="rgba(100,116,139,0.35)" />
-          <text x="65" y="113.5" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="var(--text-muted)">🐑 Common +50</text>
+          <text x="65" y="113.5" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="var(--text-muted)">🐑 Common 15</text>
         </g>
       </g>
 
@@ -90,7 +90,7 @@ function PreviewThatsOdd() {
         <text x="180" y="79" textAnchor="middle" fontSize="14" fontWeight="900" fill="var(--text-main)">CAR</text>
         <g className="gp-odd-lock">
           <rect x="138" y="98" width="84" height="24" rx="9" fill="rgba(100,116,139,0.16)" stroke="rgba(100,116,139,0.35)" />
-          <text x="180" y="113.5" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="var(--text-muted)">🐑 Common +50</text>
+          <text x="180" y="113.5" textAnchor="middle" fontSize="8.8" fontWeight="800" fill="var(--text-muted)">🐑 Common 15</text>
         </g>
       </g>
 
@@ -98,10 +98,10 @@ function PreviewThatsOdd() {
       <g className="gp-odd-card-3">
         <rect x="244" y="42" width="102" height="98" rx="14" fill="var(--glass-bg-elevated)" stroke="var(--accent-1)" strokeWidth="2" />
         <text x="295" y="75" textAnchor="middle" fontSize="11.5" fontWeight="900" fill="var(--text-main)">SKATEBOARD</text>
-        <text x="295" y="90" textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--accent-text)">🛹 Out-of-Box!</text>
+        <text x="295" y="90" textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--accent-text)">🤯 Most Weird!</text>
         <g className="gp-odd-win">
           <rect x="253" y="98" width="84" height="24" rx="9" fill="#10b981" />
-          <text x="295" y="113.5" textAnchor="middle" fontSize="8.8" fontWeight="900" fill="#ffffff">🤖 AI: Genius! +290</text>
+          <text x="295" y="113.5" textAnchor="middle" fontSize="8.8" fontWeight="900" fill="#ffffff">🤖 AI: 94/100</text>
         </g>
       </g>
 
