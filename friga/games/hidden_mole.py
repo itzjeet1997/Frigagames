@@ -354,7 +354,7 @@ class HiddenMoleGame(GamePlugin):
                 awards.append({
                     "badge": "🎭 Master Deceiver",
                     "winner": p.name,
-                    "detail": f"{_clean_pts(self.enemy_points[pid])} pts scored undercover",
+                    "detail": f"{_clean_pts(self.enemy_points[pid])} pts scored under the radar",
                 })
         return awards
 

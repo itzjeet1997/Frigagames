@@ -319,7 +319,10 @@ class SignalGridGame(GamePlugin):
                 })
                 return
 
-            count = max(0, min(9, int(payload.get("count", 1))))
+            try:
+                count = max(0, min(9, int(payload.get("count", 1))))
+            except (TypeError, ValueError):
+                count = 1
             self.current_clue = {
                 "team": self.active_team,
                 "word": raw_word,
@@ -336,7 +339,10 @@ class SignalGridGame(GamePlugin):
         if msg_type == "grid_ping_tile" and self.phase == "playing" and self.subphase == "guess":
             if self.teams.get(player.id) != self.active_team or self.roles.get(player.id) != "operative":
                 return
-            idx = int(payload.get("index", -1))
+            try:
+                idx = int(payload.get("index", -1))
+            except (TypeError, ValueError):
+                return
             if not (0 <= idx < 25) or self.board[idx]["revealed"]:
                 return
             bucket = self.tile_pings.setdefault(idx, [])
@@ -352,7 +358,10 @@ class SignalGridGame(GamePlugin):
         if msg_type == "grid_tap_tile" and self.phase == "playing" and self.subphase == "guess":
             if self.teams.get(player.id) != self.active_team or self.roles.get(player.id) != "operative":
                 return
-            idx = int(payload.get("index", -1))
+            try:
+                idx = int(payload.get("index", -1))
+            except (TypeError, ValueError):
+                return
             if not (0 <= idx < 25):
                 return
             tile = self.board[idx]

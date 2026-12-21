@@ -1,6 +1,7 @@
 """Friga (Friends Gathering) — Zero-dependency HTTP + WebSocket Server."""
 
 import asyncio
+import gzip
 import json
 import mimetypes
 import os
@@ -20,8 +21,22 @@ BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = (BASE_DIR / "public").resolve()
 CLIENT_DIST_DIR = (BASE_DIR / "client" / "dist").resolve()
 
+MAX_WS_SESSIONS = 400
+MAX_HTTP_HEAD_BYTES = 16384
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self' ws: wss:; "
+    "media-src 'self' blob:; "
+    "frame-ancestors 'self'"
+)
+
 room_manager = RoomManager()
-_STATIC_CACHE: Dict[Path, Tuple[int, bytes, str]] = {}
+_STATIC_CACHE: Dict[Path, Tuple[int, bytes, bytes, str]] = {}
+_ACTIVE_WS_SESSIONS = 0
 
 
 def detect_lan_ip() -> str:
@@ -83,6 +98,8 @@ async def send_http_response(
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "SAMEORIGIN",
         "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Content-Security-Policy": CSP_POLICY,
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -107,6 +124,11 @@ async def _ws_heartbeat(ws: WebSocketConnection, interval: float = 25.0) -> None
 
 
 async def handle_ws_session(ws: WebSocketConnection) -> None:
+    global _ACTIVE_WS_SESSIONS
+    if _ACTIVE_WS_SESSIONS >= MAX_WS_SESSIONS:
+        await ws.close(1013, "Server busy")
+        return
+    _ACTIVE_WS_SESSIONS += 1
     player = None
     room = None
     spec_id = None
@@ -139,6 +161,8 @@ async def handle_ws_session(ws: WebSocketConnection) -> None:
                 continue
 
             if msg_type == "join_room":
+                if room is not None:
+                    continue
                 create = bool(msg.get("create", False))
                 spectator = bool(msg.get("spectator", False))
                 audience = bool(msg.get("audience", False))
@@ -180,6 +204,7 @@ async def handle_ws_session(ws: WebSocketConnection) -> None:
             if room and player:
                 await room.handle_room_message(player, msg_type, msg)
     finally:
+        _ACTIVE_WS_SESSIONS = max(0, _ACTIVE_WS_SESSIONS - 1)
         hb_task.cancel()
         try:
             await hb_task
@@ -193,16 +218,58 @@ async def handle_ws_session(ws: WebSocketConnection) -> None:
             await ws.close()
 
 
+def _load_static_entry(candidate: Path) -> Tuple[int, bytes, bytes, str]:
+    mime, _ = mimetypes.guess_type(str(candidate))
+    content_type = mime or "application/octet-stream"
+    if content_type.startswith("text/") or content_type == "application/javascript":
+        content_type += "; charset=utf-8"
+    mtime_ns = candidate.stat().st_mtime_ns
+    data = candidate.read_bytes()
+    gz_data = b""
+    if len(data) >= 512 and (
+        content_type.startswith("text/")
+        or "javascript" in content_type
+        or "json" in content_type
+        or "svg" in content_type
+    ):
+        compressed = gzip.compress(data, compresslevel=6)
+        if len(compressed) < len(data):
+            gz_data = compressed
+    return (mtime_ns, data, gz_data, content_type)
+
+
+def warm_static_cache() -> None:
+    static_dir = CLIENT_DIST_DIR if (CLIENT_DIST_DIR / "index.html").is_file() else PUBLIC_DIR
+    if not static_dir.is_dir():
+        return
+    for item in static_dir.rglob("*"):
+        if item.is_file() and len(_STATIC_CACHE) < 256:
+            try:
+                _STATIC_CACHE[item.resolve()] = _load_static_entry(item.resolve())
+            except OSError:
+                pass
+
+
 async def handle_connection(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
     port: int,
     lan_ip: str,
 ) -> None:
+    sock = writer.get_extra_info("socket")
+    if sock is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
     try:
         raw_head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10.0)
     except Exception:
         writer.close()
+        return
+
+    if len(raw_head) > MAX_HTTP_HEAD_BYTES:
+        await send_http_response(writer, "431 Request Header Fields Too Large", "text/plain", b"Headers Too Large")
         return
 
     method, target, headers = parse_http_head(raw_head)
@@ -300,40 +367,44 @@ async def handle_connection(
             await send_http_response(writer, "404 Not Found", "text/plain", b"Not Found")
             return
 
-    mime, _ = mimetypes.guess_type(str(candidate))
-    content_type = mime or "application/octet-stream"
-    if content_type.startswith("text/") or content_type == "application/javascript":
-        content_type += "; charset=utf-8"
-
     mtime_ns = candidate.stat().st_mtime_ns
     cached = _STATIC_CACHE.get(candidate)
     if cached and cached[0] == mtime_ns:
-        data, content_type = cached[1], cached[2]
+        _, data, gz_data, content_type = cached
     else:
-        data = await asyncio.to_thread(candidate.read_bytes)
+        entry = await asyncio.to_thread(_load_static_entry, candidate)
         if len(_STATIC_CACHE) > 256:
             _STATIC_CACHE.clear()
-        _STATIC_CACHE[candidate] = (mtime_ns, data, content_type)
+        _STATIC_CACHE[candidate] = entry
+        _, data, gz_data, content_type = entry
 
     is_immutable_asset = "/assets/" in f"/{rel_path}" and candidate.name != "index.html"
-    cache_hdr = (
-        {"Cache-Control": "public, max-age=86400, immutable"}
+    extra_hdrs = {
+        "Cache-Control": "public, max-age=86400, immutable"
         if is_immutable_asset
-        else {"Cache-Control": "no-cache, must-revalidate"}
-    )
-    await send_http_response(writer, "200 OK", content_type, b"" if method == "HEAD" else data, extra_headers=cache_hdr)
+        else "no-cache, must-revalidate"
+    }
+    accept_enc = headers.get("accept-encoding", "").lower()
+    body = data
+    if gz_data and "gzip" in accept_enc:
+        body = gz_data
+        extra_hdrs["Content-Encoding"] = "gzip"
+        extra_hdrs["Vary"] = "Accept-Encoding"
+    await send_http_response(writer, "200 OK", content_type, b"" if method == "HEAD" else body, extra_headers=extra_hdrs)
 
 
 async def main() -> None:
     port = int(os.environ.get("PORT", "8765"))
     host = os.environ.get("HOST", "0.0.0.0")
     lan_ip = detect_lan_ip()
+    warm_static_cache()
 
     sweeper = asyncio.create_task(room_manager.sweep_loop())
     server = await asyncio.start_server(
         lambda r, w: handle_connection(r, w, port, lan_ip),
         host=host,
         port=port,
+        backlog=256,
     )
 
     print("=" * 58)

@@ -15,19 +15,27 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
 
   if (gid === "ink_rush") {
     const activePacks = new Set(s.packs || []);
+    const audienceCount = (roomState.players || []).filter((p) => p.connected && p.isAudience).length;
+    const modeOptions = [
+      { value: "classic", label: "🎨 Classic" },
+      ...(audienceCount > 0 ? [{ value: "knockoff", label: "⚡ Knock-Off" }] : []),
+      { value: "relay", label: "🔗 Relay" },
+    ];
     return (
       <div className="flex flex-col gap-3">
-        {/* Segmented Control for Ink Mode */}
+        {/* Segmented Control for Ink Mode (Knock-Off appears only when Crowd/Audience is present) */}
         <SegmentedControl
           label="Sketch Roulette Mode"
-          subtitle={s.ink_mode === "relay" ? "Telephone Chain" : s.ink_mode === "knockoff" ? "Speed Vote" : "Draw & Guess"}
-          value={s.ink_mode || "classic"}
+          subtitle={
+            s.ink_mode === "relay"
+              ? "Telephone Chain"
+              : s.ink_mode === "knockoff" && audienceCount > 0
+                ? "Crowd & Players Vote"
+                : "Draw & Guess"
+          }
+          value={audienceCount === 0 && s.ink_mode === "knockoff" ? "classic" : s.ink_mode || "classic"}
           disabled={!isHost}
-          options={[
-            { value: "classic", label: "🎨 Classic" },
-            { value: "knockoff", label: "⚡ Knock-Off" },
-            { value: "relay", label: "🔗 Relay" },
-          ]}
+          options={modeOptions}
           onChange={(v) => onUpdateSettings({ ink_mode: v })}
         />
 

@@ -130,9 +130,15 @@ async def http_get(path: str) -> bytes:
 async def run_tests() -> None:
     # 0. IP/Trademark audit across codebase
     root_dir = Path(__file__).resolve().parent
-    forbidden = ("skribbl", "scribble.io", "pictionary", "codenames")
+    forbidden = (
+        "skribbl", "scribble.io", "pictionary", "codenames", "kahoot", "undercover",
+        "batman", "superman", "spiderman", "harry potter", "pikachu", "doraemon",
+        "netflix", "spotify", "disney", "marvel", "nintendo", "monopoly", "frisbee", "nutella",
+    )
     for p in root_dir.rglob("*"):
-        if p.is_file() and p.suffix in (".py", ".js", ".html", ".css", ".md") and p.name != "tests_smoke.py":
+        if any(part in ("node_modules", "dist", ".git", "__pycache__") for part in p.parts):
+            continue
+        if p.is_file() and p.suffix in (".py", ".js", ".jsx", ".html", ".css", ".md") and p.name != "tests_smoke.py":
             text = p.read_text(errors="ignore").lower()
             for term in forbidden:
                 assert term not in text, f"Forbidden term '{term}' found in {p}"
@@ -279,8 +285,8 @@ async def run_tests() -> None:
     j2_odd = await c2.recv_until("session_joined")
     p2_id = j2_odd["playerId"]
 
-    st_odd = await c1.recv_state(lambda m: m["gameId"] == "thats_odd" and len(m["players"]) == 2)
-    assert len(st_odd["oddCategories"]) == 5
+    assert len(j_odd["oddCategories"]) == 5
+    await c1.recv_state(lambda m: m["gameId"] == "thats_odd" and len(m["players"]) == 2)
     await c1.send_json({"type": "update_settings", "odd_rounds": 1})
     await c1.send_json({"type": "start_game"})
     st_ans = await c1.recv_state(lambda m: m["gameId"] == "thats_odd" and m["game"]["phase"] == "answering")
@@ -510,17 +516,31 @@ async def run_tests() -> None:
     j_k2 = await c2.recv_until("session_joined")
 
     await c1.recv_state(lambda m: len(m["players"]) == 2)
+    # Without any Crowd/Audience player, Knock-Off must stay gated to Classic
+    await c1.send_json({"type": "update_settings", "ink_mode": "knockoff", "rounds": 1})
+    st_no_crowd = await c1.recv_state(lambda m: m["gameId"] == "ink_rush")
+    assert st_no_crowd["settings"]["ink_mode"] == "classic"
+
+    # Once a Crowd/Audience member joins, Knock-Off unlocks cleanly
+    aud_k = await MiniWsClient.connect()
+    await aud_k.send_json({"type": "join_room", "create": False, "roomCode": k_code, "name": "FanVoter", "avatar": "owl", "audience": True})
+    await aud_k.recv_until("session_joined")
+    await c1.recv_state(lambda m: m.get("audienceCount") == 1)
+
     await c1.send_json({"type": "update_settings", "ink_mode": "knockoff", "rounds": 1})
     await c1.send_json({"type": "start_game"})
     await c1.recv_state(lambda m: m["game"]["phase"] == "knockoff_draw")
-    sample_act = [{"kind": "stroke", "tool": "pen", "color": "#0f172a", "size": 8, "points": [[10, 10], [50, 50]]}]
+    sample_act = [{"kind": "stroke", "tool": "pen", "color": "#0f172a", "size": 4, "points": [[10, 10], [50, 50]]}]
     await c1.send_json({"type": "knockoff_submit", "actions": sample_act})
     await c2.send_json({"type": "knockoff_submit", "actions": sample_act})
     st_kv = await c1.recv_state(lambda m: m["game"]["phase"] == "knockoff_vote")
     assert len(st_kv["game"]["knockoffCards"]) == 2
+    assert all(card["authorName"] is None for card in st_kv["game"]["knockoffCards"])
     await c1.send_json({"type": "knockoff_vote", "targetId": j_k2["playerId"]})
     await c2.send_json({"type": "knockoff_vote", "targetId": j_k1["playerId"]})
     await c1.recv_state(lambda m: m["game"]["phase"] == "turn_end")
+    await aud_k.send_json({"type": "leave_room"})
+    await aud_k.close()
 
     # Relay Chain check in same room after reset
     ink_room = room_manager.get_room(k_code)
@@ -586,6 +606,11 @@ async def run_tests() -> None:
     await b_clients[0][0].send_json({"type": "host_next_phase"})
     await b_clients[0][0].recv_state(lambda m: m["game"]["phase"] == "question" and m["game"]["currentRound"] == 2)
 
+    # Malformed integer payload resilience check
+    await b_clients[0][0].send_json({"type": "blitz_answer", "choice": "not_an_int"})
+    await b_clients[0][0].send_json({"type": "ping"})
+    await b_clients[0][0].recv_until("pong")
+
     # Knock-off stroke sanitization rejects invalid colors & keeps valid bounds
     ink_test = await MiniWsClient.connect()
     await ink_test.send_json({"type": "join_room", "create": True, "name": "Host", "avatar": "owl", "gameId": "ink_rush"})
@@ -593,6 +618,10 @@ async def run_tests() -> None:
     ink_t2 = await MiniWsClient.connect()
     await ink_t2.send_json({"type": "join_room", "create": False, "roomCode": j_it["roomCode"], "name": "", "avatar": "cat"})
     await ink_t2.recv_until("session_joined")
+    ink_aud = await MiniWsClient.connect()
+    await ink_aud.send_json({"type": "join_room", "create": False, "roomCode": j_it["roomCode"], "name": "Voter", "avatar": "frog", "audience": True})
+    await ink_aud.recv_until("session_joined")
+    await ink_test.recv_state(lambda m: m.get("audienceCount") == 1)
     await ink_test.send_json({"type": "update_settings", "ink_mode": "knockoff", "rounds": 1})
     await ink_test.send_json({"type": "start_game"})
     await ink_test.recv_state(lambda m: m["game"]["phase"] == "knockoff_draw")
@@ -606,20 +635,23 @@ async def run_tests() -> None:
     assert card_acts[0]["size"] == 48
     assert card_acts[0]["points"][0] == [0.0, 600.0]
 
-    # Verify HTTP security headers are attached
+    # Verify HTTP security headers & gzip compression
     (h_reader, h_writer), h_task = await make_connected_pair()
-    h_writer.write(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    h_writer.write(b"GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n")
     await h_writer.drain()
-    h_resp = await h_reader.read(4096)
+    h_resp = await h_reader.read(8192)
     h_writer.close()
     await h_task
     assert b"X-Content-Type-Options: nosniff" in h_resp
     assert b"X-Frame-Options: SAMEORIGIN" in h_resp
+    assert b"Content-Security-Policy:" in h_resp
+    assert b"Content-Encoding: gzip" in h_resp
 
     for cli, _, _ in b_clients:
         await cli.close()
     await ink_test.close()
     await ink_t2.close()
+    await ink_aud.close()
 
     for cli in (c1, c2):
         await cli.close()

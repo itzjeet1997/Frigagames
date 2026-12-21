@@ -184,7 +184,10 @@ class BlitzQuizGame(GamePlugin):
         if msg_type == "blitz_answer" and self.phase == "question" and not player.is_audience:
             if player.id in self.submissions:
                 return
-            choice = int(payload.get("choice", -1))
+            try:
+                choice = int(payload.get("choice", -1))
+            except (TypeError, ValueError):
+                return
             opts = self.current_q.get("options", [])
             if not (0 <= choice < len(opts)):
                 return

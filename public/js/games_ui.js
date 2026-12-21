@@ -66,12 +66,14 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
   const s = state.settings || {};
 
   if (gid === "ink_rush") {
+    const audienceCount = (state.players || []).filter((p) => p.connected && p.isAudience).length;
+    const modeOpts = audienceCount > 0 ? ["classic", "knockoff", "relay"] : ["classic", "relay"];
     const gridOpts = el("div", "settings-compact-grid");
     gridOpts.appendChild(
       makeSelectRow(
         "Ink Mode",
-        ["classic", "knockoff", "relay"],
-        s.ink_mode || "classic",
+        modeOpts,
+        audienceCount === 0 && s.ink_mode === "knockoff" ? "classic" : s.ink_mode || "classic",
         (v) => (v === "knockoff" ? "⚡ Speed Knock-Off" : v === "relay" ? "🔗 Relay Chain" : "🎨 Classic Guess"),
         isHost,
         (v) => sendSettingsUpdate({ ink_mode: v }),

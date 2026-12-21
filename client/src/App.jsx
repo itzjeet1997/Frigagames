@@ -68,6 +68,7 @@ export default function App() {
   const lastTurnKeyRef = useRef("");
   const lastMoleSpeakerRef = useRef("");
   const lastSpokenKeyRef = useRef("");
+  const catalogsRef = useRef({ packCatalog: [], oddCategories: [] });
 
   const toast = useCallback((text) => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -331,6 +332,8 @@ export default function App() {
               isSpectator: Boolean(msg.isSpectator),
               isAudience: Boolean(msg.isAudience),
             };
+            if (Array.isArray(msg.packCatalog)) catalogsRef.current.packCatalog = msg.packCatalog;
+            if (Array.isArray(msg.oddCategories)) catalogsRef.current.oddCategories = msg.oddCategories;
             if (!msg.isSpectator && msg.playerToken) {
               localStorage.setItem(`friga_token_${msg.roomCode}`, msg.playerToken);
             }
@@ -344,7 +347,12 @@ export default function App() {
           }
           case "room_state": {
             setLoadingMessage("");
-            setRoomState(msg);
+            const enrichedState = {
+              ...msg,
+              packCatalog: msg.packCatalog || catalogsRef.current.packCatalog,
+              oddCategories: msg.oddCategories || catalogsRef.current.oddCategories,
+            };
+            setRoomState(enrichedState);
             const g = msg.game || {};
             if (g.phase === "lobby") {
               setSecretWord("");
@@ -455,7 +463,7 @@ export default function App() {
           case "reaction": {
             const rid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             setReactions((prev) => [...prev, { id: rid, emoji: msg.emoji, left: 12 + Math.random() * 76 }]);
-            setTimeout(() => setReactions((prev) => prev.filter((r) => r.id !== rid)), 1850);
+            setTimeout(() => setReactions((prev) => prev.filter((r) => r.id !== rid)), 980);
             break;
           }
           case "turn_ended":

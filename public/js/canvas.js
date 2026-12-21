@@ -273,7 +273,7 @@ export class DrawingBoard {
     this.vanishingInk = false;
     this.tool = "pen"; // "pen" | "eraser" | "fill" | "eyedropper"
     this.color = "#0f172a";
-    this.size = 8;
+    this.size = 4;
 
     this.activePointerId = null;
     this.currentStrokeId = null;

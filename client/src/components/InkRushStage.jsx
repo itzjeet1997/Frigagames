@@ -23,10 +23,10 @@ export function InkRushStage({
   onToast,
   sendWs,
 }) {
-  const [trayOpen, setTrayOpen] = useState(false);
+  const [openPanel, setOpenPanel] = useState(null); // null | "color" | "size"
   const [tool, setTool] = useState("pen");
   const [color, setColor] = useState("#0f172a");
-  const [size, setSize] = useState(8);
+  const [size, setSize] = useState(4);
   const [zoom, setZoom] = useState(1);
   const [clearArmed, setClearArmed] = useState(false);
   const [relayCaption, setRelayCaption] = useState("");
@@ -53,7 +53,7 @@ export function InkRushStage({
       boardRef.current.setVanishing(Boolean(g.vanishingInk));
       boardRef.current.setCanDraw(canDrawNow);
       if (!canDrawNow) {
-        setTrayOpen(false);
+        setOpenPanel(null);
         setZoom(1);
       }
     }
@@ -86,7 +86,6 @@ export function InkRushStage({
     pan: { icon: "✋", label: "Pan" },
   };
   const sizeNames = { 4: "Small", 8: "Medium", 16: "Large", 28: "XL" };
-  const tm = toolMeta[tool] || toolMeta.pen;
   const activeSwatchColor = tool === "eraser" ? "#ffffff" : color;
 
   const pickTool = (t) => {
@@ -115,7 +114,7 @@ export function InkRushStage({
             width={CANVAS_W}
             height={CANVAS_H}
             onPointerDown={() => {
-              if (trayOpen) setTrayOpen(false);
+              if (openPanel) setOpenPanel(null);
             }}
             className="ink-paper-surface w-full h-full bg-white rounded-xl block touch-none select-none"
           />
@@ -228,7 +227,9 @@ export function InkRushStage({
         <div className="glass-card w-full p-4 flex flex-col gap-3">
           <div className="text-center">
             <h3 className="font-extrabold text-base">⚡ Vote the Best Speed Sketch for &ldquo;{g.maskedWord}&rdquo;</h3>
-            <p className="text-xs text-[var(--text-muted)]">Crowd &amp; Players pick the crown!</p>
+            <p className="text-xs text-[var(--text-muted)]">
+              {Number(roomState.audienceCount || 0) > 0 ? "Crowd & Players pick the crown!" : "Players pick the crown!"}
+            </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {(g.knockoffCards || []).map((card) => (
@@ -314,74 +315,30 @@ export function InkRushStage({
         </div>
       )}
 
-      {/* Compact 1-Row Quick Dock with Inline Quick Colors + Non-Blocking Anchored Popover */}
+      {/* Compact 1-Row Quick Dock: Pen, Eraser, Fill, Eyedropper (+Pan) + Dedicated Color & Size Buttons + Utilities */}
       {canDrawNow && (
         <div className="relative w-full shrink-0">
-          {trayOpen && (
-            <div className="absolute bottom-full mb-2 left-0 right-0 z-30 p-3 rounded-2xl flex flex-col gap-2.5 glass-card bg-[var(--glass-bg-elevated)] shadow-2xl phase-enter">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-xs font-bold">
+          {openPanel === "color" && (
+            <div className="absolute bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-[340px] z-30 p-3 rounded-2xl flex flex-col gap-2 glass-card bg-[var(--glass-bg-elevated)] shadow-2xl phase-enter">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                <span className="inline-flex items-center gap-2">
                   <span className="w-4 h-4 rounded-full border-2 border-white shadow" style={{ background: activeSwatchColor }} />
-                  <span>
-                    {tm.label} • {sizeNames[size] || `${size}px`}
-                  </span>
-                </div>
-                <button type="button" className="btn-primary px-3 py-1 text-xs" onClick={() => setTrayOpen(false)}>
-                  Done ✓
+                  <span>Choose Color</span>
+                </span>
+                <button type="button" className="btn-glass px-2.5 py-0.5 text-[11px]" onClick={() => setOpenPanel(null)}>
+                  ✕
                 </button>
               </div>
-
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-                {[
-                  { id: "fill", icon: "🪣", label: "Fill" },
-                  { id: "eyedropper", icon: "🧪", label: "Eyedropper" },
-                  ...(zoom > 1 ? [{ id: "pan", icon: "✋", label: "Pan View" }] : []),
-                ].map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => pickTool(t.id)}
-                    className={`py-1.5 px-1 rounded-xl flex flex-col items-center gap-0.5 border text-sm transition ${
-                      tool === t.id
-                        ? "border-[var(--accent-1)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                        : "border-[var(--glass-border)] bg-[var(--surface-subtle)]"
-                    }`}
-                  >
-                    <span>{t.icon}</span>
-                    <small className="text-[10px] font-bold leading-[1.28]">{t.label}</small>
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-4 gap-1.5">
-                {[
-                  { s: 4, dot: "w-1.5 h-1.5" },
-                  { s: 8, dot: "w-2.5 h-2.5" },
-                  { s: 16, dot: "w-3.5 h-3.5" },
-                  { s: 28, dot: "w-5 h-5" },
-                ].map((b) => (
-                  <button
-                    key={b.s}
-                    type="button"
-                    onClick={() => pickSize(b.s)}
-                    className={`h-8 rounded-xl grid place-items-center border transition ${
-                      size === b.s
-                        ? "border-[var(--accent-1)] bg-[var(--accent-soft)]"
-                        : "border-[var(--glass-border)] bg-[var(--surface-subtle)]"
-                    }`}
-                  >
-                    <span className={`block rounded-full bg-[var(--text-main)] ${b.dot}`} />
-                  </button>
-                ))}
-              </div>
-
               <div className="grid grid-cols-8 gap-1.5">
                 {PALETTE_COLORS.map((hex) => (
                   <button
                     key={hex}
                     type="button"
                     title={hex}
-                    onClick={() => pickColor(hex)}
+                    onClick={() => {
+                      pickColor(hex);
+                      setOpenPanel(null);
+                    }}
                     style={{ background: hex }}
                     className={`w-full h-7 rounded-lg border-2 cursor-pointer transition ${
                       color === hex && tool !== "eraser"
@@ -394,8 +351,46 @@ export function InkRushStage({
             </div>
           )}
 
-          <div className="glass-card w-full px-2 py-1.5 flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1 min-w-0">
+          {openPanel === "size" && (
+            <div className="absolute bottom-full mb-2 left-0 right-0 sm:right-auto sm:w-[280px] z-30 p-3 rounded-2xl flex flex-col gap-2 glass-card bg-[var(--glass-bg-elevated)] shadow-2xl phase-enter">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                <span>Brush Size ({sizeNames[size] || `${size}px`})</span>
+                <button type="button" className="btn-glass px-2.5 py-0.5 text-[11px]" onClick={() => setOpenPanel(null)}>
+                  ✕
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { s: 4, label: "Small", dot: "w-1.5 h-1.5" },
+                  { s: 8, label: "Med", dot: "w-2.5 h-2.5" },
+                  { s: 16, label: "Large", dot: "w-3.5 h-3.5" },
+                  { s: 28, label: "XL", dot: "w-5 h-5" },
+                ].map((b) => (
+                  <button
+                    key={b.s}
+                    type="button"
+                    onClick={() => {
+                      pickSize(b.s);
+                      setOpenPanel(null);
+                    }}
+                    className={`py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 border transition ${
+                      size === b.s
+                        ? "border-[var(--accent-1)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                        : "border-[var(--glass-border)] bg-[var(--surface-subtle)]"
+                    }`}
+                  >
+                    <span className="h-5 flex items-center justify-center">
+                      <span className={`block rounded-full bg-[var(--text-main)] ${b.dot}`} />
+                    </span>
+                    <span className="text-[10px] font-bold leading-none">{b.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="glass-card w-full px-1.5 sm:px-2 py-1.5 flex items-center justify-between gap-1">
+            <div className="flex items-center gap-1 min-w-0 flex-wrap sm:flex-nowrap">
               <button
                 type="button"
                 title="Pencil / Pen"
@@ -416,39 +411,78 @@ export function InkRushStage({
               >
                 🧽
               </button>
-              <div className="hidden sm:flex items-center gap-1 px-1">
-                {PALETTE_COLORS.slice(0, 6).map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => pickColor(hex)}
-                    style={{ background: hex }}
-                    className={`w-5 h-5 rounded-full border transition ${
-                      color === hex && tool !== "eraser" ? "border-[var(--text-main)] scale-115 ring-2 ring-[var(--accent-1)]" : "border-white/60"
-                    }`}
-                    title={hex}
-                  />
-                ))}
-              </div>
               <button
                 type="button"
-                className={`btn-glass px-2.5 h-8 rounded-lg text-xs flex items-center gap-1.5 min-w-0 ${
-                  trayOpen || tool === "fill" || tool === "eyedropper" || tool === "pan"
-                    ? "border-[var(--accent-1)] bg-[var(--accent-soft)]"
-                    : ""
+                title="Fill Bucket"
+                onClick={() => pickTool("fill")}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm transition ${
+                  tool === "fill" ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : "btn-glass"
+                }`}
+              >
+                🪣
+              </button>
+              <button
+                type="button"
+                title="Color Picker (Eyedropper)"
+                onClick={() => pickTool("eyedropper")}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm transition ${
+                  tool === "eyedropper" ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : "btn-glass"
+                }`}
+              >
+                🧪
+              </button>
+              {zoom > 1 && (
+                <button
+                  type="button"
+                  title="Pan Canvas"
+                  onClick={() => pickTool("pan")}
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm transition ${
+                    tool === "pan" ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : "btn-glass"
+                  }`}
+                >
+                  ✋
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={`btn-glass px-2 h-8 rounded-lg text-xs flex items-center gap-1 ${
+                  openPanel === "color" ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : ""
                 }`}
                 onClick={() => {
-                  setTrayOpen((o) => !o);
+                  setOpenPanel((p) => (p === "color" ? null : "color"));
                   sound.playModal();
                 }}
-                title="Open Colors, Brush Sizes & Extra Tools"
+                title="Choose Color"
               >
                 <span
                   className="w-3.5 h-3.5 rounded-full border-2 border-white/85 shadow-sm shrink-0"
-                  style={{ background: color }}
+                  style={{ background: activeSwatchColor }}
                 />
-                <span className="truncate font-bold">{sizeNames[size] || `${size}px`}</span>
-                <span className="opacity-70 text-[10px]">▴</span>
+                <span className="hidden min-[380px]:inline font-bold">Color</span>
+              </button>
+
+              <button
+                type="button"
+                className={`btn-glass px-2 h-8 rounded-lg text-xs flex items-center gap-1 ${
+                  openPanel === "size" ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : ""
+                }`}
+                onClick={() => {
+                  setOpenPanel((p) => (p === "size" ? null : "size"));
+                  sound.playModal();
+                }}
+                title="Choose Brush Size"
+              >
+                <span className="w-2.5 h-2.5 flex items-center justify-center">
+                  <span
+                    className="rounded-full bg-[var(--text-main)]"
+                    style={{
+                      width: size >= 28 ? 10 : size >= 16 ? 8 : size >= 8 ? 6 : 4,
+                      height: size >= 28 ? 10 : size >= 16 ? 8 : size >= 8 ? 6 : 4,
+                    }}
+                  />
+                </span>
+                <span className="font-bold">{sizeNames[size] || `${size}px`}</span>
               </button>
             </div>
 
@@ -465,7 +499,7 @@ export function InkRushStage({
                   setZoom(z);
                   if (z === 1 && tool === "pan") setTool("pen");
                   sound.playSelect();
-                  onToast(z > 1 ? "🔍 2x Zoom ON — tap More ▴ to Pan ✋" : "🔍 Reset to 1x view");
+                  onToast(z > 1 ? "🔍 2x Zoom ON — tap ✋ to Pan" : "🔍 Reset to 1x view");
                 }}
               >
                 🔍

@@ -313,6 +313,8 @@ class ThatsOddGame(GamePlugin):
             return
 
         if msg_type == "odd_vote" and self.phase == "voting":
+            if player.is_audience and not self.room.audience_players():
+                return
             target_id = str(payload.get("targetId", ""))
             if target_id in self.answers and target_id != player.id:
                 self.odd_votes[player.id] = target_id
@@ -415,10 +417,10 @@ class ThatsOddGame(GamePlugin):
             "timeLeft": self._time_left(),
             "category": self.current_category,
             "prompt": self.current_prompt,
-            "categoriesCatalog": get_thats_odd_categories(),
             "submittedCount": len(self.answers),
             "yourAnswer": self.answers.get(viewer.id, {}).get("text", ""),
             "cards": cards,
             "totalVotes": len(self.odd_votes),
+            "hasCrowd": bool(self.room.audience_players()),
             "doneVoting": viewer.id in self.voters_done,
         }

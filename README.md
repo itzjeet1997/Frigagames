@@ -5,7 +5,7 @@
 ## Five Playable Party Games Included
 1. **Sketch Roulette** — Rapid-fire sketching & guessing with smooth Bezier ink, flood fill, eyedropper, undo, *Vanishing Ink*, *Panic Mode*, *Speed Knock-Off*, and *Relay Chain* modes plus PNG & WebM Reel exports.
 2. **That's Odd** — Five question categories (plus custom inside-joke prompts). Fuzzy duplicate detection catches obvious answers (*Common Mind*), while wildly relevant answers voted *Out-of-the-Box* score big.
-3. **House of Decoy** — Everyone gets the secret word except one undercover decoy. Drop subtle clues, debate, check the accusation breakdown, and expose the decoy.
+3. **House of Decoy** — Civilians get the secret word, Imposters get a similar decoy word, and Whites get no word. Drop subtle clues, debate, and expose the bluffers.
 4. **Blind Matrix** — One 5×5 word board, clever one-word clues, 2-tap tile confirm protection, optional Blitz Turn Timer, 4+ player Squad vs. Squad, and 2–3 player Co-op Squad mode.
 5. **Blitz Gambit** — Fast-tap Emoji Riddles & True/False sprints with speed bonuses, answer streak multipliers, and live vote breakdown charts.
 

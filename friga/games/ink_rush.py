@@ -32,6 +32,13 @@ def _sanitize_color(raw: Any, default: str = "#111827") -> str:
     return val if HEX_COLOR_RE.match(val) else default
 
 
+def _safe_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(val)))
+    except (TypeError, ValueError):
+        return default
+
+
 def _sanitize_actions(raw_actions: Any, max_actions: int = 250) -> List[Dict[str, Any]]:
     """Validate client canvas actions to prevent oversized payloads or malformed strokes."""
     if not isinstance(raw_actions, list):
@@ -202,6 +209,9 @@ class InkRushGame(GamePlugin):
         self.mode = str(self._settings().get("ink_mode", "classic"))
         if self.mode not in ("classic", "knockoff", "relay"):
             self.mode = "classic"
+        if self.mode == "knockoff" and not self.room.audience_players():
+            self.mode = "classic"
+            self.room.settings["ink_mode"] = "classic"
 
         self.total_rounds = max(1, min(10, int(self._settings().get("rounds", 3))))
         self.current_round = 1
@@ -567,7 +577,7 @@ class InkRushGame(GamePlugin):
             p = self.room.players.get(pid)
             if p:
                 awards.append({
-                    "badge": "🎨 Crowd Favorite",
+                    "badge": "🎨 Top Artist",
                     "winner": p.name,
                     "detail": f"{self.drawer_total_pts[pid]} drawer pts",
                 })
@@ -777,8 +787,8 @@ class InkRushGame(GamePlugin):
             return
 
         if msg_type == "draw_fill":
-            x = max(0, min(CANVAS_WIDTH - 1, int(payload.get("x", 0))))
-            y = max(0, min(CANVAS_HEIGHT - 1, int(payload.get("y", 0))))
+            x = _safe_int(payload.get("x"), 0, 0, CANVAS_WIDTH - 1)
+            y = _safe_int(payload.get("y"), 0, 0, CANVAS_HEIGHT - 1)
             color = _sanitize_color(payload.get("color"))
             stroke_id = str(payload.get("strokeId", ""))[:40]
             action = {"kind": "fill", "strokeId": stroke_id, "x": x, "y": y, "color": color}
@@ -791,7 +801,7 @@ class InkRushGame(GamePlugin):
             stroke_id = str(payload.get("strokeId", ""))[:40]
             tool = "eraser" if payload.get("tool") == "eraser" else "pen"
             color = "#ffffff" if tool == "eraser" else _sanitize_color(payload.get("color"))
-            size = max(2, min(48, int(payload.get("size", 6))))
+            size = _safe_int(payload.get("size"), 4, 2, 48)
             raw_points = payload.get("points", [])
             if not isinstance(raw_points, list) or not raw_points:
                 return
@@ -799,8 +809,11 @@ class InkRushGame(GamePlugin):
             clean_points = []
             for pt in raw_points[:120]:
                 if isinstance(pt, (list, tuple)) and len(pt) == 2:
-                    px = round(max(0.0, min(float(CANVAS_WIDTH), float(pt[0]))), 1)
-                    py = round(max(0.0, min(float(CANVAS_HEIGHT), float(pt[1]))), 1)
+                    try:
+                        px = round(max(0.0, min(float(CANVAS_WIDTH), float(pt[0]))), 1)
+                        py = round(max(0.0, min(float(CANVAS_HEIGHT), float(pt[1]))), 1)
+                    except (TypeError, ValueError):
+                        continue
                     clean_points.append([px, py])
             if not clean_points:
                 return
@@ -808,7 +821,9 @@ class InkRushGame(GamePlugin):
             if stroke_id and stroke_id in self.stroke_index_by_id:
                 idx = self.stroke_index_by_id[stroke_id]
                 if 0 <= idx < len(self.canvas_actions):
-                    self.canvas_actions[idx]["points"].extend(clean_points)
+                    cur_pts = self.canvas_actions[idx]["points"]
+                    if len(cur_pts) < 2000:
+                        cur_pts.extend(clean_points)
             else:
                 action = {
                     "kind": "stroke",
@@ -1017,10 +1032,9 @@ class InkRushGame(GamePlugin):
         knockoff_cards = []
         if self.phase == "knockoff_vote":
             for pid, acts in self.knockoff_submissions.items():
-                author = self.room.players.get(pid)
                 knockoff_cards.append({
                     "id": pid,
-                    "authorName": author.name if author else "Player",
+                    "authorName": None,
                     "actions": acts,
                     "isSelf": pid == viewer.id,
                     "votedByYou": self.knockoff_votes.get(viewer.id) == pid,

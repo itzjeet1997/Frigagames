@@ -11,6 +11,26 @@ WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_PAYLOAD_BYTES = 256 * 1024  # 256 KB cap per frame
 
 
+def build_frame(opcode: int, payload: bytes = b"") -> bytes:
+    """Encode an unmasked server->client RFC 6455 frame once for fast room fanout."""
+    length = len(payload)
+    header = bytearray()
+    header.append(0x80 | (opcode & 0x0F))
+    if length < 126:
+        header.append(length)
+    elif length <= 0xFFFF:
+        header.append(126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(127)
+        header.extend(struct.pack("!Q", length))
+    return bytes(header) + payload
+
+
+def build_text_frame(text: str) -> bytes:
+    return build_frame(0x1, text.encode("utf-8"))
+
+
 class WebSocketClosed(Exception):
     """Raised when the WebSocket connection closes cleanly or unexpectedly."""
 
@@ -49,23 +69,16 @@ class WebSocketConnection:
     async def send_frame(self, opcode: int, payload: bytes = b"") -> None:
         if self.closed:
             return
-        length = len(payload)
-        header = bytearray()
-        header.append(0x80 | (opcode & 0x0F))
-        if length < 126:
-            header.append(length)
-        elif length <= 0xFFFF:
-            header.append(126)
-            header.extend(struct.pack("!H", length))
-        else:
-            header.append(127)
-            header.extend(struct.pack("!Q", length))
+        await self.send_raw(build_frame(opcode, payload))
 
+    async def send_raw(self, raw_frame: bytes) -> None:
+        if self.closed:
+            return
         try:
             async with self._write_lock:
                 if self.closed:
                     return
-                self.writer.write(bytes(header) + payload)
+                self.writer.write(raw_frame)
                 await self.writer.drain()
         except (ConnectionError, OSError, RuntimeError):
             self.closed = True

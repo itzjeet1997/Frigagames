@@ -362,7 +362,7 @@ export function ArenaView({
       {(g.timeLeft ?? 0) > 0 && gid !== "signal_grid" && (
         <div className="mx-3 mt-1 h-1 rounded-full bg-[var(--surface-subtle)] overflow-hidden shrink-0">
           <div
-            className={`h-full transition-all duration-700 rounded-full ${
+            className={`h-full transition-all duration-200 rounded-full ${
               (g.timeLeft ?? 99) <= 10 ? "bg-rose-500" : "bg-gradient-to-r from-[var(--accent-1)] to-[var(--accent-2)]"
             }`}
             style={{ width: `${timerPct}%` }}

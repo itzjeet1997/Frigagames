@@ -6,6 +6,7 @@ export function ThatsOddStage({ roomState, sendWs }) {
   const cat = g.category || {};
   const players = roomState.players || [];
   const activeCount = players.filter((p) => p.connected && !p.isAudience).length;
+  const hasCrowd = Boolean(g.hasCrowd || players.some((p) => p.connected && p.isAudience));
   const totalV = Math.max(1, Number(g.totalVotes || 0));
 
   return (
@@ -139,7 +140,9 @@ export function ThatsOddStage({ roomState, sendWs }) {
 
           {g.phase === "reveal" && (g.cards || []).length > 0 && (
             <div className="glass-card p-3.5 flex flex-col gap-2">
-              <h4 className="font-bold text-sm">📊 Crowd Vote Chart ({g.totalVotes || 0} votes)</h4>
+              <h4 className="font-bold text-sm">
+                📊 {hasCrowd ? "Player & Crowd Vote Chart" : "Vote Breakdown"} ({g.totalVotes || 0} votes)
+              </h4>
               {[...(g.cards || [])]
                 .sort((a, b) => (b.votes || 0) - (a.votes || 0))
                 .map((card) => {

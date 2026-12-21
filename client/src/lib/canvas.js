@@ -5,6 +5,8 @@
 
 export const CANVAS_W = 900;
 export const CANVAS_H = 600;
+const FLOOD_STACK = new Int32Array(CANVAS_W * CANVAS_H * 2);
+const FLOOD_VISITED = new Uint8Array(CANVAS_W * CANVAS_H);
 
 export const PALETTE_COLORS = [
   "#0f172a", "#475569", "#94a3b8", "#ffffff",
@@ -90,13 +92,19 @@ export function applyFloodFill(ctx, startX, startY, hexColor) {
     Math.abs(data[idx + 1] - targetG) <= tol &&
     Math.abs(data[idx + 2] - targetB) <= tol;
 
-  const visited = new Uint8Array(CANVAS_W * CANVAS_H);
-  const stack = [[x0, y0]];
+  const visited = FLOOD_VISITED;
+  visited.fill(0);
+  const stack = FLOOD_STACK;
+  let sp = 0;
+  stack[sp++] = x0;
+  stack[sp++] = y0;
 
-  while (stack.length > 0) {
-    const [cx, cy] = stack.pop();
+  while (sp > 0) {
+    const cy = stack[--sp];
+    const cx = stack[--sp];
     let lx = cx;
-    while (lx >= 0 && !visited[cy * CANVAS_W + lx] && matches((cy * CANVAS_W + lx) * 4)) {
+    const rowBase = cy * CANVAS_W;
+    while (lx >= 0 && !visited[rowBase + lx] && matches((rowBase + lx) * 4)) {
       lx--;
     }
     lx++;
@@ -104,7 +112,7 @@ export function applyFloodFill(ctx, startX, startY, hexColor) {
     let spanAbove = false;
     let spanBelow = false;
     for (let x = lx; x < CANVAS_W; x++) {
-      const pIdx = cy * CANVAS_W + x;
+      const pIdx = rowBase + x;
       if (visited[pIdx] || !matches(pIdx * 4)) break;
 
       visited[pIdx] = 1;
@@ -118,7 +126,8 @@ export function applyFloodFill(ctx, startX, startY, hexColor) {
         const upIdx = (cy - 1) * CANVAS_W + x;
         const upMatch = !visited[upIdx] && matches(upIdx * 4);
         if (!spanAbove && upMatch) {
-          stack.push([x, cy - 1]);
+          stack[sp++] = x;
+          stack[sp++] = cy - 1;
           spanAbove = true;
         } else if (spanAbove && !upMatch) {
           spanAbove = false;
@@ -128,7 +137,8 @@ export function applyFloodFill(ctx, startX, startY, hexColor) {
         const dnIdx = (cy + 1) * CANVAS_W + x;
         const dnMatch = !visited[dnIdx] && matches(dnIdx * 4);
         if (!spanBelow && dnMatch) {
-          stack.push([x, cy + 1]);
+          stack[sp++] = x;
+          stack[sp++] = cy + 1;
           spanBelow = true;
         } else if (spanBelow && !dnMatch) {
           spanBelow = false;
@@ -273,7 +283,7 @@ export class DrawingBoard {
     this.vanishingInk = false;
     this.tool = "pen"; // "pen" | "eraser" | "fill" | "eyedropper"
     this.color = "#0f172a";
-    this.size = 8;
+    this.size = 4;
 
     this.activePointerId = null;
     this.currentStrokeId = null;
@@ -533,7 +543,7 @@ export class DrawingBoard {
 
       this._flushPoints(true);
       if (this.flushTimer) clearInterval(this.flushTimer);
-      this.flushTimer = setInterval(() => this._flushPoints(false), 24);
+      this.flushTimer = setInterval(() => this._flushPoints(false), 18);
     });
 
     this.canvas.addEventListener("pointermove", (e) => {

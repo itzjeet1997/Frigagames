@@ -549,6 +549,8 @@ function handleServerMessage(msg) {
       if (!state.isSpectator && msg.playerToken) {
         localStorage.setItem(getTokenKey(msg.roomCode), msg.playerToken);
       }
+      if (Array.isArray(msg.packCatalog)) state.packCatalog = msg.packCatalog;
+      if (Array.isArray(msg.oddCategories)) state.oddCategories = msg.oddCategories;
       const url = new URL(window.location.href);
       url.searchParams.set("room", msg.roomCode);
       if (state.isSpectator) url.searchParams.set("mode", "tv");
@@ -567,8 +569,8 @@ function handleServerMessage(msg) {
       state.gameId = msg.gameId || (msg.game && msg.game.gameId) || "ink_rush";
       state.players = msg.players || [];
       state.settings = msg.settings || {};
-      state.packCatalog = msg.packCatalog || [];
-      state.oddCategories = msg.oddCategories || [];
+      if (Array.isArray(msg.packCatalog)) state.packCatalog = msg.packCatalog;
+      if (Array.isArray(msg.oddCategories)) state.oddCategories = msg.oddCategories;
       state.game = msg.game || {};
       renderState();
       break;
@@ -772,7 +774,11 @@ function renderLobby() {
     nightRanked.forEach((p) => {
       const row = document.createElement("div");
       row.className = "night-row";
-      row.innerHTML = `<span>${p.name}</span><strong>🏆 ${p.nightWins || 0} wins • ${p.nightScore || 0} pts</strong>`;
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = p.name;
+      const tallyStrong = document.createElement("strong");
+      tallyStrong.textContent = `🏆 ${p.nightWins || 0} wins • ${p.nightScore || 0} pts`;
+      row.append(nameSpan, tallyStrong);
       nightList.appendChild(row);
     });
     nightCard.classList.toggle("hidden", nightRanked.length === 0);

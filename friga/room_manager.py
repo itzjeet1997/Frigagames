@@ -1,6 +1,7 @@
 """Room lifecycle, player sessions, TV spectators, and host locking for Friga Games."""
 
 import asyncio
+import json
 import math
 import random
 import secrets
@@ -9,8 +10,15 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from friga.games import GAME_REGISTRY, GamePlugin
-from friga.words import WORD_PACKS, get_pack_catalog, get_thats_odd_categories
-from friga.ws import WebSocketConnection
+from friga.words import THATS_ODD_CATEGORIES, WORD_PACKS, get_pack_catalog, get_thats_odd_categories
+from friga.ws import WebSocketConnection, build_text_frame
+
+
+def _safe_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(val)))
+    except (TypeError, ValueError):
+        return default
 
 ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 AVATAR_CHOICES = [
@@ -182,7 +190,8 @@ class Room:
         ]
         targets.extend(ws for ws in self.spectators.values() if not ws.closed)
         if targets:
-            await asyncio.gather(*(ws.send_json(data) for ws in targets), return_exceptions=True)
+            raw_frame = build_text_frame(json.dumps(data, separators=(",", ":")))
+            await asyncio.gather(*(ws.send_raw(raw_frame) for ws in targets), return_exceptions=True)
 
     async def broadcast_except(self, skip_player_id: str, data: Dict[str, Any]) -> None:
         targets = [
@@ -191,17 +200,17 @@ class Room:
         ]
         targets.extend(ws for ws in self.spectators.values() if not ws.closed)
         if targets:
-            await asyncio.gather(*(ws.send_json(data) for ws in targets), return_exceptions=True)
+            raw_frame = build_text_frame(json.dumps(data, separators=(",", ":")))
+            await asyncio.gather(*(ws.send_raw(raw_frame) for ws in targets), return_exceptions=True)
 
     async def broadcast_state(self) -> None:
         players_payload = [p.to_public() for p in self.players.values()]
-        pack_catalog = get_pack_catalog()
-        odd_categories = get_thats_odd_categories()
         host_grace_left = (
             max(0, int(math.ceil(self.host_disconnect_deadline - time.monotonic())))
             if self.host_disconnect_deadline is not None
             else 0
         )
+        audience_count = sum(1 for p in self.players.values() if p.connected and p.is_audience)
         tasks = []
         for p in self.players.values():
             if p.connected and p.ws and not p.ws.closed:
@@ -213,12 +222,11 @@ class Room:
                     "isAudience": p.is_audience,
                     "paused": self.paused,
                     "hostGraceLeft": host_grace_left,
+                    "audienceCount": audience_count,
                     "gameId": self.game_id,
                     "players": players_payload,
                     "spectatorCount": len(self.spectators),
                     "settings": self.settings,
-                    "packCatalog": pack_catalog,
-                    "oddCategories": odd_categories,
                     "game": self.game.get_public_state(p),
                 }
                 tasks.append(p.ws.send_json(payload))
@@ -235,12 +243,11 @@ class Room:
                         "isAudience": False,
                         "paused": self.paused,
                         "hostGraceLeft": host_grace_left,
+                        "audienceCount": audience_count,
                         "gameId": self.game_id,
                         "players": players_payload,
                         "spectatorCount": len(self.spectators),
                         "settings": self.settings,
-                        "packCatalog": pack_catalog,
-                        "oddCategories": odd_categories,
                         "game": tv_game,
                     }))
         if tasks:
@@ -272,6 +279,8 @@ class Room:
             "playerToken": "",
             "isSpectator": True,
             "reconnected": False,
+            "packCatalog": get_pack_catalog(),
+            "oddCategories": get_thats_odd_categories(),
         })
         await self.broadcast_state()
         if hasattr(self.game, "on_spectator_join"):
@@ -339,6 +348,8 @@ class Room:
                 "isSpectator": False,
                 "isAudience": existing.is_audience,
                 "reconnected": True,
+                "packCatalog": get_pack_catalog(),
+                "oddCategories": get_thats_odd_categories(),
             })
             await self.broadcast({
                 "type": "system_notice",
@@ -379,6 +390,8 @@ class Room:
             "isSpectator": False,
             "isAudience": audience,
             "reconnected": False,
+            "packCatalog": get_pack_catalog(),
+            "oddCategories": get_thats_odd_categories(),
         })
         await self.broadcast({
             "type": "system_notice",
@@ -388,6 +401,19 @@ class Room:
         await self.game.on_player_join(player, is_reconnect=False)
         await self.broadcast_state()
         return player
+
+    async def _reconcile_audience_modes(self) -> None:
+        if (
+            self.game.phase == "lobby"
+            and self.settings.get("ink_mode") == "knockoff"
+            and not self.audience_players()
+        ):
+            self.settings["ink_mode"] = "classic"
+            await self.broadcast({
+                "type": "system_notice",
+                "message": "No Crowd/Audience members left — Sketch Roulette reverted to Classic mode.",
+                "tone": "info",
+            })
 
     async def disconnect_player(self, player: Player, ws: WebSocketConnection) -> None:
         if player.ws is not ws:
@@ -411,6 +437,7 @@ class Room:
             "message": msg,
             "tone": "leave",
         })
+        await self._reconcile_audience_modes()
         await self.broadcast_state()
 
         old_task = self._grace_tasks.pop(player.id, None)
@@ -494,6 +521,7 @@ class Room:
                 })
         if not self.connected_humans() and not self.spectators:
             self.empty_since = time.monotonic()
+        await self._reconcile_audience_modes()
         await self.game.on_player_leave(player)
         await self.broadcast_state()
 
@@ -501,29 +529,37 @@ class Room:
         if msg_type == "update_settings":
             if not player.is_host or self.game.phase != "lobby":
                 return
-            rounds = max(1, min(10, int(payload.get("rounds", self.settings["rounds"]))))
-            draw_time = max(30, min(180, int(payload.get("draw_time", self.settings["draw_time"]))))
-            word_choices = max(2, min(5, int(payload.get("word_choices", self.settings["word_choices"]))))
-            max_hints = max(0, min(4, int(payload.get("max_hints", self.settings["max_hints"]))))
+            rounds = _safe_int(payload.get("rounds"), self.settings["rounds"], 1, 10)
+            draw_time = _safe_int(payload.get("draw_time"), self.settings["draw_time"], 30, 180)
+            word_choices = _safe_int(payload.get("word_choices"), self.settings["word_choices"], 2, 5)
+            max_hints = _safe_int(payload.get("max_hints"), self.settings["max_hints"], 0, 4)
             packs = payload.get("packs", self.settings["packs"])
             if not isinstance(packs, list):
                 packs = self.settings["packs"]
+            valid_packs = [str(p) for p in packs if str(p) in WORD_PACKS][:25]
+            if not valid_packs:
+                valid_packs = list(WORD_PACKS.keys())
 
-            odd_rounds = max(1, min(10, int(payload.get("odd_rounds", self.settings["odd_rounds"]))))
-            odd_answer_time = max(20, min(90, int(payload.get("odd_answer_time", self.settings["odd_answer_time"]))))
+            odd_rounds = _safe_int(payload.get("odd_rounds"), self.settings["odd_rounds"], 1, 10)
+            odd_answer_time = _safe_int(payload.get("odd_answer_time"), self.settings["odd_answer_time"], 20, 90)
             odd_categories = payload.get("odd_categories", self.settings["odd_categories"])
             if not isinstance(odd_categories, list):
                 odd_categories = self.settings["odd_categories"]
+            valid_cats = [str(c) for c in odd_categories if str(c) in THATS_ODD_CATEGORIES][:10]
+            if not valid_cats:
+                valid_cats = list(THATS_ODD_CATEGORIES.keys())
 
-            mole_rounds = max(1, min(8, int(payload.get("mole_rounds", self.settings["mole_rounds"]))))
-            mole_clue_time = max(15, min(60, int(payload.get("mole_clue_time", self.settings["mole_clue_time"]))))
-            mole_disc_time = max(0, min(60, int(payload.get("mole_discussion_time", self.settings["mole_discussion_time"]))))
-            grid_turn_time = max(0, min(120, int(payload.get("grid_turn_time", self.settings["grid_turn_time"]))))
+            mole_rounds = _safe_int(payload.get("mole_rounds"), self.settings["mole_rounds"], 1, 8)
+            mole_clue_time = _safe_int(payload.get("mole_clue_time"), self.settings["mole_clue_time"], 15, 60)
+            mole_disc_time = _safe_int(payload.get("mole_discussion_time"), self.settings["mole_discussion_time"], 0, 60)
+            grid_turn_time = _safe_int(payload.get("grid_turn_time"), self.settings["grid_turn_time"], 0, 120)
             ink_mode = str(payload.get("ink_mode", self.settings["ink_mode"]))
             if ink_mode not in ("classic", "knockoff", "relay"):
                 ink_mode = "classic"
-            blitz_rounds = max(1, min(15, int(payload.get("blitz_rounds", self.settings["blitz_rounds"]))))
-            blitz_time = max(10, min(40, int(payload.get("blitz_time", self.settings["blitz_time"]))))
+            if ink_mode == "knockoff" and not self.audience_players():
+                ink_mode = "classic"
+            blitz_rounds = _safe_int(payload.get("blitz_rounds"), self.settings["blitz_rounds"], 1, 15)
+            blitz_time = _safe_int(payload.get("blitz_time"), self.settings["blitz_time"], 10, 40)
 
             self.settings.update({
                 "safe_mode": bool(payload.get("safe_mode", self.settings["safe_mode"])),
@@ -531,13 +567,13 @@ class Room:
                 "draw_time": draw_time,
                 "word_choices": word_choices,
                 "max_hints": max_hints,
-                "packs": [str(p) for p in packs],
+                "packs": valid_packs,
                 "ink_vanishing": bool(payload.get("ink_vanishing", self.settings["ink_vanishing"])),
                 "ink_panic": bool(payload.get("ink_panic", self.settings["ink_panic"])),
                 "ink_mode": ink_mode,
                 "odd_rounds": odd_rounds,
                 "odd_answer_time": odd_answer_time,
-                "odd_categories": [str(c) for c in odd_categories],
+                "odd_categories": valid_cats,
                 "mole_rounds": mole_rounds,
                 "mole_clue_time": mole_clue_time,
                 "mole_discussion_time": mole_disc_time,
