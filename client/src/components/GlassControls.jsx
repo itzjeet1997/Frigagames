@@ -8,7 +8,7 @@ export function SegmentedControl({ label, subtitle, options, value, onChange, di
     <div className="rounded-2xl p-3 bg-[var(--surface-subtle)] border border-[var(--glass-border)] flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">{label}</span>
-        {subtitle && <span className="text-[11px] font-semibold text-indigo-500">{subtitle}</span>}
+        {subtitle && <span className="text-[11px] font-semibold text-[var(--accent-text)]">{subtitle}</span>}
       </div>
       <div className="ios-segment-track">
         {options.map((opt) => {
@@ -107,13 +107,13 @@ export function PackChip({ label, active, disabled = false, onToggle }) {
       onClick={() => !disabled && onToggle(!active)}
       className={`px-3 py-1.5 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer disabled:opacity-65 ${
         active
-          ? "border-indigo-500/70 bg-gradient-to-r from-indigo-500/20 to-pink-500/15 text-[var(--text-main)] shadow-sm"
+          ? "border-[var(--accent-1)] bg-[var(--accent-soft)] text-[var(--text-main)] shadow-sm"
           : "border-[var(--glass-border)] bg-[var(--surface-subtle)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"
       }`}
     >
       <span
         className={`w-2 h-2 rounded-full transition ${
-          active ? "bg-indigo-500 scale-110" : "bg-slate-400/50"
+          active ? "bg-[var(--accent-1)] scale-110" : "bg-slate-400/50"
         }`}
       />
       <span>{label}</span>

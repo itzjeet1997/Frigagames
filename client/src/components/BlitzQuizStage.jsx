@@ -17,10 +17,10 @@ export function BlitzQuizStage({ roomState, sendWs }) {
   const totalTally = Math.max(1, (g.tally || []).reduce((a, b) => a + b, 0));
 
   return (
-    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3">
+    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3 phase-enter">
       <div className="glass-card p-5 text-center flex flex-col items-center gap-2">
         <div className="flex flex-wrap justify-center gap-2">
-          <span className="text-xs font-bold px-3 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+          <span className="text-xs font-bold px-3 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
             {g.questionKind === "tf" ? "⚡ True or False" : "🧩 Emoji Riddle"}
           </span>
           {you && (you.streak || 0) >= 2 && (
@@ -33,7 +33,7 @@ export function BlitzQuizStage({ roomState, sendWs }) {
           {g.prompt || ""}
         </h2>
         {g.phase === "reveal" && g.hint ? (
-          <p className="text-sm font-bold text-indigo-500">💡 {g.hint}</p>
+          <p className="text-sm font-bold text-[var(--accent-text)]">💡 {g.hint}</p>
         ) : g.phase === "question" ? (
           <p className="text-xs text-[var(--text-muted)]">
             {g.submittedCount || 0}/{g.totalPlayers || 0} locked in

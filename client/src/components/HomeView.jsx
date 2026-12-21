@@ -25,19 +25,17 @@ export function HomeView({
   albumItems,
   onClearAlbum,
 }) {
-  const [avatarsOpen, setAvatarsOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth > 640 : true));
+  const [avatarsOpen, setAvatarsOpen] = useState(false);
   const [modeTab, setModeTab] = useState(() => (roomCodeInput ? "join" : "host"));
 
   useEffect(() => {
-    const mq = () => {
-      if (typeof window !== "undefined") setAvatarsOpen(window.innerWidth > 640);
-    };
-    window.addEventListener("resize", mq);
-    return () => window.removeEventListener("resize", mq);
-  }, []);
+    if (roomCodeInput && modeTab !== "join") {
+      setModeTab("join");
+    }
+  }, [roomCodeInput]);
 
   return (
-    <main className="relative z-10 max-w-5xl mx-auto px-3.5 sm:px-6 py-5 sm:py-8 flex flex-col gap-5">
+    <main className="relative z-10 max-w-5xl mx-auto px-3.5 sm:px-6 py-4 sm:py-7 flex flex-col gap-4 sm:gap-5">
       <div className="flex items-center justify-between gap-2 min-w-0">
         <FrigaLogo
           compact={false}
@@ -71,29 +69,51 @@ export function HomeView({
         </div>
       </div>
 
-      <header className="text-center max-w-2xl mx-auto flex flex-col items-center gap-2.5 px-1">
-        <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.18] sm:leading-[1.14] pb-0.5 break-words">
+      <header className="text-center max-w-2xl mx-auto flex flex-col items-center gap-1.5 sm:gap-2 px-1">
+        <h1 className="text-2xl sm:text-5xl font-extrabold tracking-tight leading-[1.18] sm:leading-[1.14] pb-0.5 break-words">
           Turn any room into game night.
         </h1>
-        <p className="text-sm sm:text-base text-[var(--text-muted)] leading-relaxed">
-          Five original party games built for couches, cafés, and loud living rooms. No logins, no downloads — drop one link and let the laughs begin.
+        <p className="text-xs sm:text-base text-[var(--text-muted)] leading-relaxed">
+          Five party games built for couches, cafés, and living rooms. Drop one link — zero logins, zero downloads.
         </p>
       </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <section className="glass-card p-5 flex flex-col gap-4">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-500">1. Choose Your Mascot</div>
-          <div className="flex items-center gap-4">
-            <CritterAvatar avatar={selectedAvatar} animClass="is-active" className="w-20 h-20 rounded-3xl p-2 shadow-sm" />
-            <div className="flex-1 flex flex-col gap-1.5">
+      <div className="grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] gap-4 items-start">
+        <section className="glass-card p-4 sm:p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--accent-text)]">1. Choose Your Mascot</div>
+            <button
+              type="button"
+              className="btn-glass px-2.5 py-1 text-[11px]"
+              onClick={() => {
+                const others = AVATAR_IDS.filter((id) => id !== selectedAvatar);
+                const pick = others[Math.floor(Math.random() * others.length)] || AVATAR_IDS[0];
+                setSelectedAvatar(pick);
+                sound.playSelect();
+              }}
+              title="Randomize Mascot"
+            >
+              🎲 Randomize
+            </button>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setAvatarsOpen((o) => !o)}
+              className="shrink-0 rounded-3xl transition hover:scale-105 active:scale-95"
+              title="Tap to change Mascot"
+            >
+              <CritterAvatar avatar={selectedAvatar} animClass="is-active" className="w-16 h-16 sm:w-20 sm:h-20 rounded-3xl p-2 shadow-sm" />
+            </button>
+            <div className="flex-1 flex flex-col gap-1 min-w-0">
               <label htmlFor="input-name" className="text-xs font-bold text-[var(--text-muted)]">
-                Your Name
+                Your Name <span className="font-normal opacity-75">(optional)</span>
               </label>
               <input
                 id="input-name"
                 className="friga-input"
                 maxLength={18}
-                placeholder="Enter nickname..."
+                placeholder="Blank = fun random name!"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
@@ -111,11 +131,11 @@ export function HomeView({
             open={avatarsOpen}
             onToggle={(e) => setAvatarsOpen(e.currentTarget.open)}
           >
-            <summary className="cursor-pointer px-4 py-2.5 text-sm font-bold flex justify-between items-center">
-              <span>Change Mascot</span>
+            <summary className="cursor-pointer px-3.5 py-2 text-xs font-bold flex justify-between items-center">
+              <span>Change Mascot ({AVATAR_META[selectedAvatar]?.label || selectedAvatar})</span>
               <span className="text-xs text-[var(--text-muted)]">▾</span>
             </summary>
-            <div className="px-3 pb-3 grid grid-cols-4 sm:grid-cols-6 gap-2">
+            <div className="px-3 pb-3 grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-4 gap-2">
               {AVATAR_IDS.map((avId) => (
                 <button
                   key={avId}
@@ -127,7 +147,7 @@ export function HomeView({
                   }}
                   className={`rounded-2xl p-1.5 transition border ${
                     selectedAvatar === avId
-                      ? "border-indigo-500 ring-2 ring-indigo-500/35 bg-indigo-500/15 scale-105"
+                      ? "border-[var(--accent-1)] ring-2 ring-[var(--accent-soft)] bg-[var(--accent-soft)] scale-105"
                       : "border-transparent hover:bg-[var(--surface-hover)]"
                   }`}
                 >
@@ -138,8 +158,8 @@ export function HomeView({
           </details>
         </section>
 
-        <section className="glass-card p-5 flex flex-col gap-3.5">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-pink-500">2. Host or Join Friends</div>
+        <section className="glass-card p-4 sm:p-5 flex flex-col gap-3.5">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--accent-text)]">2. Host or Join Friends</div>
 
           <SegmentedControl
             label="Session"
@@ -153,9 +173,10 @@ export function HomeView({
 
           {modeTab === "host" ? (
             <>
-              <div className="flex flex-col gap-2">
-                {GAME_LIST.map((game) => {
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {GAME_LIST.map((game, idx) => {
                   const active = selectedGame === game.id;
+                  const isLastOdd = GAME_LIST.length % 2 === 1 && idx === GAME_LIST.length - 1;
                   return (
                     <button
                       key={game.id}
@@ -165,22 +186,24 @@ export function HomeView({
                         sound.playSelect();
                       }}
                       className={`text-left rounded-2xl p-3 flex items-center gap-3 transition border ${
+                        isLastOdd ? "sm:col-span-2" : ""
+                      } ${
                         active
-                          ? "border-indigo-500/75 bg-gradient-to-r from-indigo-500/15 to-pink-500/10 shadow-sm"
+                          ? "border-[var(--accent-1)] bg-[var(--accent-soft)] shadow-sm ring-1 ring-[var(--accent-soft)]"
                           : "border-[var(--glass-border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]"
                       }`}
                     >
-                      <div className="w-11 h-11 rounded-2xl bg-[var(--glass-bg-elevated)] border border-[var(--glass-border)] flex items-center justify-center text-2xl shrink-0 shadow-sm">
+                      <div className="w-10 h-10 rounded-2xl bg-[var(--glass-bg-elevated)] border border-[var(--glass-border)] flex items-center justify-center text-xl shrink-0 shadow-sm">
                         {game.badge.split(" ")[0]}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="font-bold text-sm flex flex-wrap items-center gap-1.5 leading-snug">
                           <span className="break-words">{game.name}</span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500 shrink-0">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
                             {game.badgeCount}
                           </span>
                         </div>
-                        <div className="text-xs text-[var(--text-muted)] leading-snug break-words">{game.tagline}</div>
+                        <div className="text-[11px] text-[var(--text-muted)] leading-snug line-clamp-2">{game.tagline}</div>
                       </div>
                     </button>
                   );
@@ -188,7 +211,7 @@ export function HomeView({
               </div>
 
               <button type="button" className="btn-primary py-3.5 px-5 text-base w-full" onClick={onCreateRoom}>
-                <span>Host New Gathering</span>
+                <span>Host {GAME_LIST.find((g) => g.id === selectedGame)?.name || "Gathering"}</span>
                 <span>→</span>
               </button>
             </>

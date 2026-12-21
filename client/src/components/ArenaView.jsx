@@ -30,13 +30,19 @@ export function ArenaView({
   sendWs,
 }) {
   const [mobilePlayersOpen, setMobilePlayersOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [chatText, setChatText] = useState("");
   const [kbOpen, setKbOpen] = useState(false);
+  const [mobileChatOpen, setMobileChatOpen] = useState(() => (roomState.gameId || "ink_rush") === "ink_rush");
+  const [seenChatCount, setSeenChatCount] = useState(0);
+  const [phaseMaxSec, setPhaseMaxSec] = useState(1);
+  const prevPhaseRef = useRef("");
   const chatEndRef = useRef(null);
   const chatInpRef = useRef(null);
 
   const g = roomState.game || {};
   const gid = roomState.gameId || "ink_rush";
+  const isChatGame = gid === "ink_rush";
   const meta = GAME_META[gid] || GAME_META.ink_rush;
   const players = roomState.players || [];
   const you = players.find((p) => p.id === roomState.youId) || null;
@@ -45,8 +51,59 @@ export function ArenaView({
   const showHostClock = isHost && g.phase !== "lobby" && g.phase !== "podium";
 
   useEffect(() => {
+    setMobileChatOpen(gid === "ink_rush");
+  }, [gid]);
+
+  useEffect(() => {
+    const phaseKey = `${g.phase}:${g.currentRound || 0}:${g.drawerId || ""}:${g.activeSpeakerId || ""}`;
+    if (prevPhaseRef.current !== phaseKey) {
+      prevPhaseRef.current = phaseKey;
+      if ((g.timeLeft || 0) > 0) setPhaseMaxSec(g.timeLeft);
+    } else if ((g.timeLeft || 0) > phaseMaxSec) {
+      setPhaseMaxSec(g.timeLeft);
+    }
+  }, [g.phase, g.currentRound, g.drawerId, g.activeSpeakerId, g.timeLeft, phaseMaxSec]);
+
+  useEffect(() => {
+    if (mobileChatOpen) {
+      setSeenChatCount(chatLog.length);
+    }
     chatEndRef.current?.scrollIntoView({ block: "end" });
-  }, [chatLog.length]);
+  }, [chatLog.length, mobileChatOpen]);
+
+  const unreadChat = Math.max(0, chatLog.length - seenChatCount);
+
+  const getHostNextLabel = () => {
+    if (gid === "ink_rush") {
+      if (g.phase === "choosing") return "Pick Word →";
+      if (g.phase === "drawing") return "End Turn →";
+      if (g.phase === "turn_end") return "Next Turn →";
+      if (g.phase === "knockoff_draw") return "Start Vote →";
+      if (g.phase === "knockoff_vote") return "Show Results →";
+      return "Next Step →";
+    }
+    if (gid === "thats_odd") {
+      if (g.phase === "answering") return "Start Vote →";
+      if (g.phase === "voting") return "Reveal Now →";
+      return "Next Prompt →";
+    }
+    if (gid === "hidden_mole") {
+      if (g.phase === "role_reveal") return "Start Clues →";
+      if (g.phase === "clue_turn") return "Pass Clue →";
+      if (g.phase === "discussion") return "Start Vote →";
+      if (g.phase === "mole_vote") return "Tally Votes →";
+      if (g.phase === "mole_guess") return "End Guess →";
+      return "Next Round →";
+    }
+    if (gid === "signal_grid") return "Switch Turn →";
+    if (gid === "blitz_quiz") return g.phase === "question" ? "Reveal Now →" : "Next Question →";
+    return "Next →";
+  };
+
+  const timerPct =
+    phaseMaxSec > 0 && (g.timeLeft ?? 0) > 0
+      ? Math.max(0, Math.min(100, Math.round(((g.timeLeft || 0) / phaseMaxSec) * 100)))
+      : 0;
 
   const sortedPlayers = [...players].sort((a, b) => b.score - a.score);
 
@@ -167,55 +224,162 @@ export function ArenaView({
           {renderHudCenter()}
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {showHostClock && (
-            <>
-              <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "toggle_pause" })}>
-                {roomState.paused ? "▶️" : "⏸️"}
-              </button>
-              <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "extend_timer" })}>
-                +15s
-              </button>
-            </>
-          )}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
           {gid === "ink_rush" && (g.phase === "drawing" || g.phase === "choosing") && !roomState.isSpectator && (
             <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "skip_turn" })}>
               {isHost || g.drawerId === roomState.youId ? "⏩ Skip" : `⏩ (${g.skipVotes || 0}/${g.skipNeeded || 2})`}
             </button>
           )}
-          {isHost && g.phase !== "lobby" && g.phase !== "podium" && (
+          {showHostClock && (
             <button
               type="button"
-              className="btn-glass px-2.5 py-1 text-xs font-bold text-indigo-600 dark:text-indigo-300"
+              className="btn-primary px-2.5 py-1 text-xs font-bold"
               onClick={() => sendWs({ type: "host_next_phase" })}
-              title="Move to next question, turn, or result"
+              title="Advance to next step / action"
             >
-              ⏭️ Next
+              {getHostNextLabel()}
             </button>
           )}
-          <button type="button" className="btn-glass px-2 py-1 text-xs hidden sm:inline-flex kb-hide" onClick={onOpenInvite}>
-            📲
+          {!isChatGame && !roomState.isSpectator && (
+            <button
+              type="button"
+              className={`btn-glass px-2 py-1 text-xs lg:hidden relative ${mobileChatOpen ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : ""}`}
+              onClick={() => setMobileChatOpen((o) => !o)}
+              title="Toggle Room Chat"
+            >
+              💬
+              {!mobileChatOpen && unreadChat > 0 && (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-extrabold">
+                  {unreadChat}
+                </span>
+              )}
+            </button>
+          )}
+          <div className="hidden md:flex items-center gap-1">
+            {showHostClock && (
+              <>
+                <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "toggle_pause" })}>
+                  {roomState.paused ? "▶️" : "⏸️"}
+                </button>
+                <button type="button" className="btn-glass px-2 py-1 text-xs" onClick={() => sendWs({ type: "extend_timer" })}>
+                  +15s
+                </button>
+              </>
+            )}
+            <button type="button" className="btn-glass px-2 py-1 text-xs kb-hide" onClick={onOpenInvite} title="Invite & QR">
+              📲
+            </button>
+            <button type="button" className="btn-glass w-8 h-8 text-xs kb-hide" onClick={onToggleTheme} title="Switch Theme">
+              {theme === "dark" ? "☀️" : "🌙"}
+            </button>
+            <button type="button" className="btn-glass w-8 h-8 text-xs kb-hide" onClick={onOpenSound} title="Sound Settings">
+              {muted ? "🔇" : "🔊"}
+            </button>
+            <button type="button" className="btn-glass px-2.5 h-8 text-xs text-rose-500" onClick={onLeave} title="Leave Room">
+              🚪 Leave
+            </button>
+          </div>
+          <button
+            type="button"
+            className="btn-glass px-2.5 h-8 text-xs md:hidden"
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-label="Room Controls"
+          >
+            ⚙️
           </button>
-          <button type="button" className="btn-glass w-8 h-8 text-xs kb-hide" onClick={onToggleTheme}>
-            {theme === "dark" ? "☀️" : "🌙"}
-          </button>
-          <button type="button" className="btn-glass w-8 h-8 text-xs kb-hide" onClick={onOpenSound} title="Sound Settings">
-            {muted ? "🔇" : "🔊"}
-          </button>
-          <button type="button" className="btn-glass px-2 sm:px-2.5 h-8 text-xs text-rose-500" onClick={onLeave} title="Leave Room">
-            <span>🚪</span>
-            <span className="hidden sm:inline">Leave</span>
-          </button>
+
+          {menuOpen && (
+            <div className="absolute right-0 top-10 z-50 w-48 glass-card bg-[var(--glass-bg-elevated)] p-2 flex flex-col gap-1.5 shadow-2xl md:hidden">
+              {showHostClock && (
+                <>
+                  <button
+                    type="button"
+                    className="btn-glass py-2 px-3 text-xs justify-start"
+                    onClick={() => {
+                      sendWs({ type: "toggle_pause" });
+                      setMenuOpen(false);
+                    }}
+                  >
+                    {roomState.paused ? "▶️ Resume Clock" : "⏸️ Pause Clock"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-glass py-2 px-3 text-xs justify-start"
+                    onClick={() => {
+                      sendWs({ type: "extend_timer" });
+                      setMenuOpen(false);
+                    }}
+                  >
+                    ⏱️ Add +15 Seconds
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="btn-glass py-2 px-3 text-xs justify-start"
+                onClick={() => {
+                  onOpenInvite();
+                  setMenuOpen(false);
+                }}
+              >
+                📲 Invite &amp; QR Code
+              </button>
+              <button
+                type="button"
+                className="btn-glass py-2 px-3 text-xs justify-start"
+                onClick={() => {
+                  onToggleTheme();
+                  setMenuOpen(false);
+                }}
+              >
+                {theme === "dark" ? "☀️ Light Mode" : "🌙 Dark Mode"}
+              </button>
+              <button
+                type="button"
+                className="btn-glass py-2 px-3 text-xs justify-start"
+                onClick={() => {
+                  onOpenSound();
+                  setMenuOpen(false);
+                }}
+              >
+                {muted ? "🔇 Unmute Sound" : "🔊 Sound Settings"}
+              </button>
+              <button
+                type="button"
+                className="btn-glass py-2 px-3 text-xs justify-start text-rose-500"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLeave();
+                }}
+              >
+                🚪 Leave Room
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
-      {roomState.isSpectator && (
-        <div className="mx-3 mt-1.5 px-4 py-1.5 rounded-xl bg-gradient-to-r from-indigo-500/15 to-pink-500/15 border border-[var(--glass-border)] text-center text-xs sm:text-sm font-bold shrink-0">
-          📺 JOIN ON YOUR PHONE: {shareUrl} • ROOM CODE: {roomState.roomCode}
+      {(g.timeLeft ?? 0) > 0 && gid !== "signal_grid" && (
+        <div className="mx-3 mt-1 h-1 rounded-full bg-[var(--surface-subtle)] overflow-hidden shrink-0">
+          <div
+            className={`h-full transition-all duration-700 rounded-full ${
+              (g.timeLeft ?? 99) <= 10 ? "bg-rose-500" : "bg-gradient-to-r from-[var(--accent-1)] to-[var(--accent-2)]"
+            }`}
+            style={{ width: `${timerPct}%` }}
+          />
         </div>
       )}
 
-      {!kbOpen && modifiers.length > 0 && (
+      {roomState.isSpectator && (
+        <div className="mx-3 mt-1.5 px-4 py-1.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--glass-border)] flex items-center justify-between gap-2 text-xs sm:text-sm font-bold shrink-0">
+          <span>📺 LIVING ROOM TV MODE</span>
+          <span className="truncate">
+            Join: {shareUrl} • Code: <strong className="text-[var(--accent-text)] tracking-widest">{roomState.roomCode}</strong>
+          </span>
+        </div>
+      )}
+
+      {!kbOpen && modifiers.length > 0 && !roomState.isSpectator && (
         <div className="arena-mod-strip mx-3 mt-1 flex flex-wrap justify-center gap-1.5 shrink-0">
           {modifiers.map((m) => (
             <span key={m} className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
@@ -225,7 +389,7 @@ export function ArenaView({
         </div>
       )}
 
-      <div className="arena-grid">
+      <div className={`arena-grid ${roomState.isSpectator ? "is-tv" : !mobileChatOpen ? "chat-collapsed" : ""}`}>
         <aside
           className={`glass-card p-3 flex-col gap-2 min-h-0 ${
             mobilePlayersOpen ? "fixed inset-x-3 top-16 max-h-[55dvh] z-40 flex bg-[var(--glass-bg-elevated)]" : "hidden lg:flex"
@@ -289,57 +453,61 @@ export function ArenaView({
           {gid === "blitz_quiz" && <BlitzQuizStage roomState={roomState} sendWs={sendWs} />}
         </div>
 
-        <aside className="arena-chat-panel glass-card p-2.5 sm:p-3 flex flex-col gap-1.5 min-h-0">
-          <div className="arena-chat-log flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 text-xs pr-1">
-            {chatLog.map((m, idx) => (
-              <div
-                key={idx}
-                className={`px-2.5 py-1.5 rounded-lg break-words ${
-                  m.kind === "guessed"
-                    ? "bg-emerald-500/18 text-emerald-600 dark:text-emerald-300 font-semibold"
-                    : m.isSystem
-                      ? "bg-indigo-500/12 text-indigo-500 font-semibold"
-                      : "bg-[var(--surface-subtle)]"
-                }`}
-              >
-                {m.isSystem ? (
-                  <span>{m.text}</span>
-                ) : (
-                  <>
-                    <strong className="mr-1.5">{m.playerName}:</strong>
-                    <span>{m.text}</span>
-                  </>
-                )}
-              </div>
-            ))}
-            <div ref={chatEndRef} />
-          </div>
-
-          {closeGuess && (
-            <div className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/45 text-amber-600 dark:text-amber-200 text-xs font-bold shrink-0">
-              {closeGuess}
-            </div>
-          )}
-
-          {!kbOpen && !roomState.isSpectator && (
-            <div className="arena-quick-bar flex gap-1.5 overflow-x-auto pb-0.5 shrink-0">
-              {QUICK_PHRASES.map((phrase) => (
-                <button
-                  key={phrase}
-                  type="button"
-                  className="shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => {
-                    sound.playClick();
-                    sendWs({ type: "guess_chat", text: phrase });
-                  }}
+        {!roomState.isSpectator ? (
+          <aside
+            className={`arena-chat-panel glass-card p-2.5 sm:p-3 flex-col gap-1.5 min-h-0 ${
+              mobileChatOpen ? "flex" : "hidden lg:flex"
+            }`}
+          >
+            <div className="arena-chat-log flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 text-xs pr-1">
+              {chatLog.map((m, idx) => (
+                <div
+                  key={idx}
+                  className={`px-2.5 py-1.5 rounded-lg break-words ${
+                    m.kind === "guessed"
+                      ? "bg-emerald-500/18 text-emerald-700 dark:text-emerald-300 font-semibold"
+                      : m.isSystem
+                        ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+                        : "bg-[var(--surface-subtle)]"
+                  }`}
                 >
-                  {phrase}
-                </button>
+                  {m.isSystem ? (
+                    <span>{m.text}</span>
+                  ) : (
+                    <>
+                      <strong className="mr-1.5">{m.playerName}:</strong>
+                      <span>{m.text}</span>
+                    </>
+                  )}
+                </div>
               ))}
+              <div ref={chatEndRef} />
             </div>
-          )}
 
-          {!roomState.isSpectator && (
+            {closeGuess && (
+              <div className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/45 text-amber-700 dark:text-amber-200 text-xs font-bold shrink-0">
+                {closeGuess}
+              </div>
+            )}
+
+            {!kbOpen && (
+              <div className="arena-quick-bar flex gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+                {QUICK_PHRASES.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    className="shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] hover:bg-[var(--surface-hover)]"
+                    onClick={() => {
+                      sound.playClick();
+                      sendWs({ type: "guess_chat", text: phrase });
+                    }}
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <form
               className="flex gap-1.5 shrink-0"
               onSubmit={(e) => {
@@ -374,8 +542,18 @@ export function ArenaView({
                 Send
               </button>
             </form>
-          )}
-        </aside>
+          </aside>
+        ) : (
+          chatLog.length > 0 && (
+            <div className="fixed bottom-3 right-3 z-30 flex flex-col gap-1 max-w-sm pointer-events-none">
+              {chatLog.slice(-3).map((m, idx) => (
+                <div key={idx} className="glass-card px-3 py-1.5 text-xs bg-[var(--glass-bg-elevated)] shadow-lg">
+                  {m.isSystem ? <span className="text-[var(--accent-text)] font-bold">{m.text}</span> : <><strong>{m.playerName}: </strong><span>{m.text}</span></>}
+                </div>
+              ))}
+            </div>
+          )
+        )}
       </div>
     </section>
   );

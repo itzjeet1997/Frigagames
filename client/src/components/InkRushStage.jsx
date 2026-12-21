@@ -109,12 +109,15 @@ export function InkRushStage({
   return (
     <div className="w-full max-w-[820px] my-auto flex flex-col items-center gap-2">
       {!hideCanvasForSpecial && (
-        <div className="ink-canvas-frame glass-card relative w-[min(100%,calc(42dvh*1.5))] sm:w-full max-h-[42dvh] sm:max-h-[calc(100dvh-215px)] aspect-[3/2] p-1 sm:p-1.5 rounded-2xl overflow-hidden flex items-center justify-center">
+        <div className="ink-canvas-frame glass-card relative w-[min(100%,calc(44dvh*1.5))] sm:w-full max-h-[44dvh] sm:max-h-[calc(100dvh-215px)] aspect-[3/2] p-1 sm:p-1.5 rounded-2xl overflow-hidden flex items-center justify-center">
           <canvas
             ref={canvasRef}
             width={CANVAS_W}
             height={CANVAS_H}
-            className="w-full h-full bg-white rounded-xl block touch-none select-none"
+            onPointerDown={() => {
+              if (trayOpen) setTrayOpen(false);
+            }}
+            className="ink-paper-surface w-full h-full bg-white rounded-xl block touch-none select-none"
           />
 
           <div className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -170,7 +173,7 @@ export function InkRushStage({
                     drawer_left: "📡 Drawer disconnected",
                   }[turnEndInfo.reason] || "Turn Over"}
                 </h3>
-                <div className="text-lg font-extrabold text-indigo-500">
+                <div className="text-lg font-extrabold text-[var(--accent-text)]">
                   Word: {(turnEndInfo.word || "").toUpperCase()}
                 </div>
                 <div className="flex flex-col gap-1 text-xs">
@@ -311,184 +314,192 @@ export function InkRushStage({
         </div>
       )}
 
-      {/* Compact 1-Row Quick Dock: Pen, Eraser, Zoom, Undo, Clear + More Options Popover Trigger */}
+      {/* Compact 1-Row Quick Dock with Inline Quick Colors + Non-Blocking Anchored Popover */}
       {canDrawNow && (
-        <div className="glass-card w-full px-2 py-1.5 flex items-center justify-between gap-1.5 shrink-0">
-          <div className="flex items-center gap-1 min-w-0">
-            <button
-              type="button"
-              title="Pencil / Pen"
-              onClick={() => pickTool("pen")}
-              className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm transition ${
-                tool === "pen" ? "border-indigo-500 bg-indigo-500/20 ring-1 ring-indigo-500/40" : "btn-glass"
-              }`}
-            >
-              ✏️
-            </button>
-            <button
-              type="button"
-              title="Eraser"
-              onClick={() => pickTool("eraser")}
-              className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm transition ${
-                tool === "eraser" ? "border-indigo-500 bg-indigo-500/20 ring-1 ring-indigo-500/40" : "btn-glass"
-              }`}
-            >
-              🧽
-            </button>
-            <button
-              type="button"
-              className={`btn-glass px-2.5 h-8 rounded-lg text-xs flex items-center gap-1.5 min-w-0 ${
-                trayOpen || tool === "fill" || tool === "eyedropper" || tool === "pan"
-                  ? "border-indigo-500 bg-indigo-500/15"
-                  : ""
-              }`}
-              onClick={() => {
-                setTrayOpen((o) => !o);
-                sound.playModal();
-              }}
-              title="Open Colors, Brush Sizes & Extra Tools"
-            >
-              <span
-                className="w-3.5 h-3.5 rounded-full border-2 border-white/85 shadow-sm shrink-0"
-                style={{ background: color }}
-              />
-              <span className="truncate font-bold">{sizeNames[size] || `${size}px`}</span>
-              <span className="opacity-70 text-[10px]">▾</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm ${
-                zoom > 1 ? "bg-indigo-500 text-white border-transparent" : "btn-glass"
-              }`}
-              title="Toggle 2x Zoom"
-              onClick={() => {
-                if (!boardRef.current) return;
-                const z = boardRef.current.toggleZoom();
-                setZoom(z);
-                if (z === 1 && tool === "pan") setTool("pen");
-                sound.playSelect();
-                onToast(z > 1 ? "🔍 2x Zoom ON — tap More ▾ to Pan ✋" : "🔍 Reset to 1x view");
-              }}
-            >
-              🔍
-            </button>
-            <button
-              type="button"
-              className="btn-glass w-8 h-8 rounded-lg text-sm"
-              title="Undo"
-              onClick={() => {
-                sound.playUndo();
-                boardRef.current?.undoLocal();
-              }}
-            >
-              ↩️
-            </button>
-            <button
-              type="button"
-              className="btn-glass w-8 h-8 rounded-lg text-sm"
-              title="Clear Canvas (tap twice)"
-              onClick={() => {
-                if (!clearArmed) {
-                  setClearArmed(true);
-                  onToast("Tap 🗑️ again to clear canvas");
-                  clearTimeout(clearTimerRef.current);
-                  clearTimerRef.current = setTimeout(() => setClearArmed(false), 2500);
-                  return;
-                }
-                setClearArmed(false);
-                clearTimeout(clearTimerRef.current);
-                boardRef.current?.clearAndEmit();
-              }}
-            >
-              🗑️
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Translucent 1-Tap Expandable Additional Options Popover */}
-      {canDrawNow && trayOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/15 grid place-items-center p-3.5"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setTrayOpen(false);
-          }}
-        >
-          <div className="w-[min(92vw,460px)] max-h-[82dvh] overflow-y-auto p-3.5 rounded-3xl flex flex-col gap-3 bg-[rgba(255,255,255,0.78)] dark:bg-[rgba(15,23,42,0.78)] backdrop-blur-2xl border border-white/60 dark:border-white/20 shadow-2xl">
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 text-xs font-bold">
-                <span className="w-4 h-4 rounded-full border-2 border-white shadow" style={{ background: activeSwatchColor }} />
-                <span>
-                  {tm.label} • {sizeNames[size] || `${size}px`}
-                </span>
+        <div className="relative w-full shrink-0">
+          {trayOpen && (
+            <div className="absolute bottom-full mb-2 left-0 right-0 z-30 p-3 rounded-2xl flex flex-col gap-2.5 glass-card bg-[var(--glass-bg-elevated)] shadow-2xl phase-enter">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-xs font-bold">
+                  <span className="w-4 h-4 rounded-full border-2 border-white shadow" style={{ background: activeSwatchColor }} />
+                  <span>
+                    {tm.label} • {sizeNames[size] || `${size}px`}
+                  </span>
+                </div>
+                <button type="button" className="btn-primary px-3 py-1 text-xs" onClick={() => setTrayOpen(false)}>
+                  Done ✓
+                </button>
               </div>
-              <button type="button" className="btn-primary px-3 py-1 text-xs" onClick={() => setTrayOpen(false)}>
-                Done ✓
+
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                {[
+                  { id: "fill", icon: "🪣", label: "Fill" },
+                  { id: "eyedropper", icon: "🧪", label: "Eyedropper" },
+                  ...(zoom > 1 ? [{ id: "pan", icon: "✋", label: "Pan View" }] : []),
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => pickTool(t.id)}
+                    className={`py-1.5 px-1 rounded-xl flex flex-col items-center gap-0.5 border text-sm transition ${
+                      tool === t.id
+                        ? "border-[var(--accent-1)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                        : "border-[var(--glass-border)] bg-[var(--surface-subtle)]"
+                    }`}
+                  >
+                    <span>{t.icon}</span>
+                    <small className="text-[10px] font-bold leading-[1.28]">{t.label}</small>
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { s: 4, dot: "w-1.5 h-1.5" },
+                  { s: 8, dot: "w-2.5 h-2.5" },
+                  { s: 16, dot: "w-3.5 h-3.5" },
+                  { s: 28, dot: "w-5 h-5" },
+                ].map((b) => (
+                  <button
+                    key={b.s}
+                    type="button"
+                    onClick={() => pickSize(b.s)}
+                    className={`h-8 rounded-xl grid place-items-center border transition ${
+                      size === b.s
+                        ? "border-[var(--accent-1)] bg-[var(--accent-soft)]"
+                        : "border-[var(--glass-border)] bg-[var(--surface-subtle)]"
+                    }`}
+                  >
+                    <span className={`block rounded-full bg-[var(--text-main)] ${b.dot}`} />
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-8 gap-1.5">
+                {PALETTE_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    title={hex}
+                    onClick={() => pickColor(hex)}
+                    style={{ background: hex }}
+                    className={`w-full h-7 rounded-lg border-2 cursor-pointer transition ${
+                      color === hex && tool !== "eraser"
+                        ? "border-[var(--text-main)] ring-2 ring-[var(--accent-1)] scale-105"
+                        : "border-slate-900/20 dark:border-white/25"
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="glass-card w-full px-2 py-1.5 flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                title="Pencil / Pen"
+                onClick={() => pickTool("pen")}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm transition ${
+                  tool === "pen" ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : "btn-glass"
+                }`}
+              >
+                ✏️
+              </button>
+              <button
+                type="button"
+                title="Eraser"
+                onClick={() => pickTool("eraser")}
+                className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm transition ${
+                  tool === "eraser" ? "border-[var(--accent-1)] bg-[var(--accent-soft)]" : "btn-glass"
+                }`}
+              >
+                🧽
+              </button>
+              <div className="hidden sm:flex items-center gap-1 px-1">
+                {PALETTE_COLORS.slice(0, 6).map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => pickColor(hex)}
+                    style={{ background: hex }}
+                    className={`w-5 h-5 rounded-full border transition ${
+                      color === hex && tool !== "eraser" ? "border-[var(--text-main)] scale-115 ring-2 ring-[var(--accent-1)]" : "border-white/60"
+                    }`}
+                    title={hex}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                className={`btn-glass px-2.5 h-8 rounded-lg text-xs flex items-center gap-1.5 min-w-0 ${
+                  trayOpen || tool === "fill" || tool === "eyedropper" || tool === "pan"
+                    ? "border-[var(--accent-1)] bg-[var(--accent-soft)]"
+                    : ""
+                }`}
+                onClick={() => {
+                  setTrayOpen((o) => !o);
+                  sound.playModal();
+                }}
+                title="Open Colors, Brush Sizes & Extra Tools"
+              >
+                <span
+                  className="w-3.5 h-3.5 rounded-full border-2 border-white/85 shadow-sm shrink-0"
+                  style={{ background: color }}
+                />
+                <span className="truncate font-bold">{sizeNames[size] || `${size}px`}</span>
+                <span className="opacity-70 text-[10px]">▴</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-              {[
-                { id: "fill", icon: "🪣", label: "Fill" },
-                { id: "eyedropper", icon: "🧪", label: "Eyedropper" },
-                ...(zoom > 1 ? [{ id: "pan", icon: "✋", label: "Pan View" }] : []),
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => pickTool(t.id)}
-                  className={`py-2 px-1 rounded-xl flex flex-col items-center gap-0.5 border text-sm transition ${
-                    tool === t.id
-                      ? "border-indigo-500 bg-indigo-500/20 text-indigo-500"
-                      : "border-[var(--glass-border)] bg-[var(--surface-subtle)]"
-                  }`}
-                >
-                  <span>{t.icon}</span>
-                  <small className="text-[10px] font-bold leading-[1.28]">{t.label}</small>
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {[
-                { s: 4, dot: "w-1.5 h-1.5" },
-                { s: 8, dot: "w-2.5 h-2.5" },
-                { s: 16, dot: "w-3.5 h-3.5" },
-                { s: 28, dot: "w-5 h-5" },
-              ].map((b) => (
-                <button
-                  key={b.s}
-                  type="button"
-                  onClick={() => pickSize(b.s)}
-                  className={`h-9 rounded-xl grid place-items-center border transition ${
-                    size === b.s
-                      ? "border-indigo-500 bg-indigo-500/20"
-                      : "border-[var(--glass-border)] bg-[var(--surface-subtle)]"
-                  }`}
-                >
-                  <span className={`block rounded-full bg-[var(--text-main)] ${b.dot}`} />
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5">
-              {PALETTE_COLORS.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  title={hex}
-                  onClick={() => pickColor(hex)}
-                  style={{ background: hex }}
-                  className={`w-full h-[clamp(26px,4.4dvh,36px)] rounded-lg border-2 cursor-pointer transition ${
-                    color === hex && tool !== "eraser"
-                      ? "border-[var(--text-main)] ring-2 ring-indigo-500 scale-105"
-                      : "border-slate-900/20 dark:border-white/25"
-                  }`}
-                />
-              ))}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                className={`w-8 h-8 rounded-lg flex items-center justify-center border text-sm ${
+                  zoom > 1 ? "bg-[var(--accent-1)] text-white border-transparent" : "btn-glass"
+                }`}
+                title="Toggle 2x Zoom"
+                onClick={() => {
+                  if (!boardRef.current) return;
+                  const z = boardRef.current.toggleZoom();
+                  setZoom(z);
+                  if (z === 1 && tool === "pan") setTool("pen");
+                  sound.playSelect();
+                  onToast(z > 1 ? "🔍 2x Zoom ON — tap More ▴ to Pan ✋" : "🔍 Reset to 1x view");
+                }}
+              >
+                🔍
+              </button>
+              <button
+                type="button"
+                className="btn-glass w-8 h-8 rounded-lg text-sm"
+                title="Undo"
+                onClick={() => {
+                  sound.playUndo();
+                  boardRef.current?.undoLocal();
+                }}
+              >
+                ↩️
+              </button>
+              <button
+                type="button"
+                className="btn-glass w-8 h-8 rounded-lg text-sm"
+                title="Clear Canvas (tap twice)"
+                onClick={() => {
+                  if (!clearArmed) {
+                    setClearArmed(true);
+                    onToast("Tap 🗑️ again to clear canvas");
+                    clearTimeout(clearTimerRef.current);
+                    clearTimerRef.current = setTimeout(() => setClearArmed(false), 2500);
+                    return;
+                  }
+                  setClearArmed(false);
+                  clearTimeout(clearTimerRef.current);
+                  boardRef.current?.clearAndEmit();
+                }}
+              >
+                🗑️
+              </button>
             </div>
           </div>
         </div>

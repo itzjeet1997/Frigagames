@@ -8,7 +8,8 @@ const ROLE_META = {
 };
 
 export function HiddenMoleStage({ roomState, sendWs }) {
-  const [hidden, setHidden] = useState(false);
+  const [hidden, setHidden] = useState(true);
+  const [peeking, setPeeking] = useState(false);
   const [clueInput, setClueInput] = useState("");
   const [guessInput, setGuessInput] = useState("");
 
@@ -22,20 +23,22 @@ export function HiddenMoleStage({ roomState, sendWs }) {
   const isEliminated = Boolean(g.isEliminated);
   const yourRole = g.yourRole || "civilian";
   const roleInfo = ROLE_META[yourRole] || ROLE_META.civilian;
+  const showSecret = !hidden || peeking || g.phase === "round_end";
+  const cluedIds = new Set((g.clues || []).map((c) => c.playerId));
 
   return (
-    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3">
+    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3 phase-enter">
       <div
         className={`glass-card p-3.5 flex items-center justify-between gap-3 ${
-          !isViewerRestricted && !hidden ? roleInfo.cls : ""
+          !isViewerRestricted && showSecret ? roleInfo.cls : ""
         }`}
       >
         <div className="flex flex-col gap-1 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
               📂 {g.category || "—"}
             </span>
-            {!isViewerRestricted && !hidden && (
+            {!isViewerRestricted && showSecret && (
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
                 {roleInfo.badge}
               </span>
@@ -53,8 +56,8 @@ export function HiddenMoleStage({ roomState, sendWs }) {
                 : roomState.isAudience
                   ? "🎟️ Audience Watch — Listen to clues & enjoy the bluffing!"
                   : "📺 TV Display — Secret roles & words are on players' phones"
-              : hidden
-                ? "🙈 Secret Hidden (Tap Peek to reveal)"
+              : !showSecret
+                ? "🙈 Secret Cloaked (Hold button or tap Lock to view)"
                 : g.phase === "round_end"
                   ? `Civilian Word: ${g.secretWord}`
                   : yourRole === "white"
@@ -64,12 +67,52 @@ export function HiddenMoleStage({ roomState, sendWs }) {
                       : `🔑 YOUR WORD: ${g.secretWord}`}
           </div>
         </div>
-        {!isViewerRestricted && (
-          <button type="button" className="btn-glass px-3 py-1.5 text-xs shrink-0" onClick={() => setHidden((h) => !h)}>
-            {hidden ? "👁️ Peek" : "🙈 Hide"}
-          </button>
+        {!isViewerRestricted && g.phase !== "round_end" && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hidden && (
+              <button
+                type="button"
+                className="btn-primary px-3 py-1.5 text-xs select-none touch-none"
+                onPointerDown={() => setPeeking(true)}
+                onPointerUp={() => setPeeking(false)}
+                onPointerLeave={() => setPeeking(false)}
+                onPointerCancel={() => setPeeking(false)}
+                title="Press and hold to privately peek"
+              >
+                👆 Hold Peek
+              </button>
+            )}
+            <button type="button" className="btn-glass px-2.5 py-1.5 text-xs" onClick={() => setHidden((h) => !h)}>
+              {hidden ? "🔓" : "🙈 Cloak"}
+            </button>
+          </div>
         )}
       </div>
+
+      {g.phase === "clue_turn" && alivePlayers.length > 0 && (
+        <div className="flex items-center justify-center gap-1.5 flex-wrap">
+          {alivePlayers.map((p) => {
+            const isSpeaking = p.id === g.activeSpeakerId;
+            const spoke = cluedIds.has(p.id);
+            return (
+              <div
+                key={p.id}
+                className={`flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold border transition ${
+                  isSpeaking
+                    ? "border-[var(--accent-1)] bg-[var(--accent-soft)] text-[var(--accent-text)] scale-105"
+                    : spoke
+                      ? "border-emerald-500/40 bg-emerald-500/10 opacity-85"
+                      : "border-[var(--glass-border)] bg-[var(--surface-subtle)] opacity-65"
+                }`}
+              >
+                <CritterAvatar avatar={p.avatar} className="w-4 h-4" />
+                <span className="truncate max-w-[72px]">{p.name}</span>
+                <span>{isSpeaking ? "🎤" : spoke ? "✅" : "⏳"}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {g.phase !== "role_reveal" && g.phase !== "round_end" && (g.aliveCount > 0 || g.threatCount > 0) && (
         <div className="flex flex-wrap justify-center gap-2 text-[11px] font-bold">
@@ -242,7 +285,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
 
       {g.phase === "round_end" && (
         <>
-          <div className="glass-card p-5 text-center border-2 border-indigo-500/45 bg-indigo-500/10">
+          <div className="glass-card p-5 text-center border-2 border-[var(--accent-1)] bg-[var(--accent-soft)]">
             <div className="text-xs font-extrabold tracking-widest mb-1">HOUSE OF DECOY — ROUND RESULTS</div>
             <h2 className="text-lg sm:text-xl font-extrabold leading-snug break-words">{g.roundSummary || "Round Complete"}</h2>
             <p className="text-xs text-[var(--text-muted)] mt-1.5">

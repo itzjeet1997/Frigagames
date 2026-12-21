@@ -30,8 +30,16 @@ export function SignalGridStage({ roomState, sendWs }) {
     return "bg-[var(--surface-subtle)] border-[var(--glass-border)]";
   };
 
+  const glyphFor = (color, showKeymap, revealed) => {
+    if (!revealed && !showKeymap) return "";
+    if (color === "red") return "◆";
+    if (color === "blue") return "●";
+    if (color === "hazard") return "💀";
+    return "★";
+  };
+
   return (
-    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-2.5">
+    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-2.5 phase-enter">
       <div className="glass-card p-3 flex items-center justify-between gap-2 flex-wrap text-xs font-bold">
         <div className="flex gap-2 flex-wrap">
           <span className="px-2.5 py-1 rounded-full bg-red-500/15 text-red-500">🔴 Red: {g.redRemaining || 0} left</span>
@@ -57,7 +65,11 @@ export function SignalGridStage({ roomState, sendWs }) {
         </div>
       </div>
 
-      <div className="glass-card p-3 flex items-center justify-between gap-2 flex-wrap">
+      <div
+        className={`glass-card p-3 flex items-center justify-between gap-2 flex-wrap border ${
+          g.activeTeam === "blue" ? "border-blue-500/55 bg-blue-500/10" : "border-red-500/55 bg-red-500/10"
+        }`}
+      >
         {g.subphase === "clue" ? (
           isLead && isYourTurn ? (
             <form
@@ -76,7 +88,7 @@ export function SignalGridStage({ roomState, sendWs }) {
                 value={clueWord}
                 onChange={(e) => setClueWord(e.target.value)}
               />
-              <select className="friga-input w-auto py-1.5 text-sm" value={clueCount} onChange={(e) => setClueCount(Number(e.target.value))}>
+              <select className="glass-select-field w-auto py-1.5 text-sm" value={clueCount} onChange={(e) => setClueCount(Number(e.target.value))}>
                 {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
                   <option key={n} value={n}>
                     {n === 0 ? "∞" : n}
@@ -89,7 +101,7 @@ export function SignalGridStage({ roomState, sendWs }) {
             </form>
           ) : (
             <div className="text-xs font-semibold text-[var(--text-muted)]">
-              Waiting for {g.activeTeam === "blue" ? "Blue" : "Red"} Signal Lead&apos;s clue...
+              Waiting for {g.activeTeam === "blue" ? "🔵 Blue" : "🔴 Red"} Signal Lead&apos;s clue...
             </div>
           )
         ) : (
@@ -113,8 +125,23 @@ export function SignalGridStage({ roomState, sendWs }) {
         )}
       </div>
 
+      {(g.clueHistory || []).length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
+          {(g.clueHistory || []).slice(-4).map((ch, idx) => (
+            <span
+              key={idx}
+              className={`shrink-0 px-2 py-0.5 rounded-full font-bold border ${
+                ch.team === "blue" ? "border-blue-500/40 bg-blue-500/10 text-blue-500" : "border-red-500/40 bg-red-500/10 text-red-500"
+              }`}
+            >
+              {ch.team === "blue" ? "🔵" : "🔴"} {ch.word} ({ch.count === 0 ? "∞" : ch.count})
+            </span>
+          ))}
+        </div>
+      )}
+
       {pendingTile && (
-        <div className="rounded-xl px-3 py-2 text-xs font-bold text-amber-600 bg-amber-500/15 border border-amber-500/40 flex flex-wrap items-center justify-center gap-2 text-center">
+        <div className="rounded-xl px-3 py-2 text-xs font-bold text-amber-600 dark:text-amber-300 bg-amber-500/15 border border-amber-500/40 flex flex-wrap items-center justify-center gap-2 text-center">
           <span>Tap &ldquo;{pendingTile.word}&rdquo; again to reveal</span>
           <button
             type="button"
@@ -135,6 +162,7 @@ export function SignalGridStage({ roomState, sendWs }) {
           const showKeymap = !tile.revealed && isLead && !shield;
           const disabled = tile.revealed || g.subphase !== "guess" || isLead || !isYourTurn;
           const pings = tile.pings || [];
+          const glyph = glyphFor(tile.color, showKeymap, tile.revealed);
 
           return (
             <button
@@ -149,13 +177,15 @@ export function SignalGridStage({ roomState, sendWs }) {
                   setPendingIdx(tile.index);
                 }
               }}
-              className={`relative min-w-0 w-full min-h-[46px] sm:min-h-[60px] rounded-xl px-1 py-1.5 text-[clamp(8.5px,2.3vw,12px)] font-extrabold uppercase tracking-tight border flex flex-col items-center justify-center text-center leading-[1.22] overflow-hidden [overflow-wrap:anywhere] transition ${tileColorCls(
+              className={`relative min-w-0 w-full min-h-[48px] sm:min-h-[62px] rounded-xl px-1 py-1.5 text-[clamp(8.5px,2.3vw,12px)] font-extrabold uppercase tracking-tight border flex flex-col items-center justify-center text-center leading-[1.22] overflow-hidden [overflow-wrap:anywhere] transition ${tileColorCls(
                 tile.color,
                 tile.revealed,
                 showKeymap
               )} ${isPending ? "ring-2 ring-amber-400 scale-[1.03]" : ""} ${!disabled ? "hover:scale-[1.02] cursor-pointer" : ""}`}
             >
-              <span className="max-w-full whitespace-pre-line">{isPending ? `CONFIRM\n${tile.word}` : tile.word}</span>
+              {glyph && <span className="absolute top-0.5 right-1 text-[9px] opacity-80 leading-none">{glyph}</span>}
+              {isPending && <span className="absolute top-0.5 left-1 text-[9px] leading-none">✓</span>}
+              <span className="max-w-full">{tile.word}</span>
               {pings.length > 0 && !tile.revealed && (
                 <span className="text-[9px] font-bold opacity-85 leading-none mt-0.5 truncate max-w-full">
                   👀 {pings.join(", ")}

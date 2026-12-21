@@ -78,10 +78,11 @@ export function PodiumView({ roomState, podiumData, isHost, onPlayAgain, onLeave
   const rankings = podiumData.rankings || [];
   const awards = podiumData.awards || [];
   const gallery = podiumData.gallery || [];
-  const medals = ["🥇", "🥈", "🥉"];
+  const top3 = rankings.slice(0, 3);
+  const podiumOrder = top3.length >= 2 ? [top3[1], top3[0], ...(top3[2] ? [top3[2]] : [])] : top3;
 
   return (
-    <section className="relative z-10 max-w-4xl mx-auto px-4 py-6 sm:py-8 flex flex-col gap-5">
+    <section className="relative z-10 max-w-4xl mx-auto px-4 py-6 sm:py-8 flex flex-col gap-5 phase-enter">
       <div className="flex items-center justify-between gap-2">
         <FrigaLogo compact onClick={onLeave} />
         <button type="button" className="btn-glass px-3 py-1.5 text-xs" onClick={onLeave}>
@@ -89,22 +90,54 @@ export function PodiumView({ roomState, podiumData, isHost, onPlayAgain, onLeave
         </button>
       </div>
       <header className="text-center flex flex-col items-center gap-2">
-        <span className="text-xs font-bold px-3 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
+        <span className="text-xs font-bold px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--glass-border)]">
           🏆 Match Complete
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold leading-[1.2] break-words">{meta.name} — Final Standings</h1>
         {roomState.game?.winReason && <p className="text-sm text-[var(--text-muted)] break-words">{roomState.game.winReason}</p>}
       </header>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {rankings.slice(0, 3).map((p, idx) => (
-          <div key={p.id} className="glass-card p-4 flex flex-col items-center text-center gap-2">
-            <div className="text-3xl">{medals[idx]}</div>
-            <CritterAvatar avatar={p.avatar} animClass={idx === 0 ? "is-celebrating" : ""} className="w-16 h-16" />
-            <div className="font-bold text-base">{p.name}</div>
-            <div className="text-sm font-extrabold text-indigo-500">{p.score} pts</div>
-          </div>
-        ))}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        {podiumOrder.map((p) => {
+          const rankIdx = rankings.findIndex((r) => r.id === p.id);
+          const isFirst = rankIdx === 0;
+          const medal = ["🥇", "🥈", "🥉"][rankIdx] || "🏅";
+          return (
+            <div
+              key={p.id}
+              className={`glass-card p-4 flex flex-col items-center text-center gap-2 transition ${
+                isFirst
+                  ? "order-first sm:order-none py-6 border-2 border-amber-400/70 ring-2 ring-amber-400/25 shadow-xl bg-[var(--accent-soft)]"
+                  : rankIdx === 1
+                    ? "sm:py-4"
+                    : "sm:py-3 opacity-95"
+              }`}
+            >
+              <div className={isFirst ? "text-4xl" : "text-2xl"}>{medal}</div>
+              <CritterAvatar
+                avatar={p.avatar}
+                animClass={isFirst ? "is-celebrating" : ""}
+                className={isFirst ? "w-20 h-20" : "w-14 h-14"}
+              />
+              <div className={`font-extrabold ${isFirst ? "text-lg" : "text-sm"}`}>
+                {isFirst ? "👑 " : ""}
+                {p.name}
+              </div>
+              <div className="text-sm font-extrabold text-[var(--accent-text)]">{p.score} pts</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap justify-center gap-3">
+        {isHost && (
+          <button type="button" className="btn-primary px-6 py-3 text-base" onClick={onPlayAgain}>
+            Play Again in Lobby 🔁
+          </button>
+        )}
+        <button type="button" className="btn-glass px-5 py-3 text-sm" onClick={onLeave}>
+          Switch Game / Home
+        </button>
       </div>
 
       {awards.length > 0 && (
@@ -154,16 +187,18 @@ export function PodiumView({ roomState, podiumData, isHost, onPlayAgain, onLeave
         </section>
       )}
 
-      <div className="flex flex-wrap justify-center gap-3">
-        {isHost && (
-          <button type="button" className="btn-primary px-6 py-3 text-base" onClick={onPlayAgain}>
-            Play Again in Lobby 🔁
+      {gallery.length > 0 && (
+        <div className="flex flex-wrap justify-center gap-3">
+          {isHost && (
+            <button type="button" className="btn-primary px-6 py-3 text-base" onClick={onPlayAgain}>
+              Play Again in Lobby 🔁
+            </button>
+          )}
+          <button type="button" className="btn-glass px-6 py-3 text-base" onClick={onLeave}>
+            Exit to FrigaGames Hub
           </button>
-        )}
-        <button type="button" className="btn-glass px-6 py-3 text-base" onClick={onLeave}>
-          Exit to FrigaGames Hub
-        </button>
-      </div>
+        </div>
+      )}
     </section>
   );
 }

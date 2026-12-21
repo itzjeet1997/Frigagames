@@ -9,9 +9,9 @@ export function ThatsOddStage({ roomState, sendWs }) {
   const totalV = Math.max(1, Number(g.totalVotes || 0));
 
   return (
-    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3">
+    <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3 phase-enter">
       <div className="glass-card p-4 text-center flex flex-col items-center gap-1.5">
-        <span className="text-xs font-bold px-3 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+        <span className="text-xs font-bold px-3 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
           {cat.emoji || "💡"} {cat.label || "Prompt"}
         </span>
         <h2 className="text-xl sm:text-2xl font-extrabold leading-[1.24] break-words max-w-full">{g.prompt || ""}</h2>

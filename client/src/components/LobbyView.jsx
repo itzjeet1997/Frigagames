@@ -65,7 +65,7 @@ export function LobbyView({
           <section className="glass-card p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-bold flex items-center gap-2">
-                Players <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-500">{players.length}</span>
+                Players <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">{players.length}</span>
               </h2>
               <span className="text-xs text-[var(--text-muted)]">{meta.minPlayers}+ to start</span>
             </div>
@@ -139,7 +139,7 @@ export function LobbyView({
               {chatLog.map((m, idx) => (
                 <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-subtle)]">
                   {m.isSystem ? (
-                    <span className="font-semibold text-indigo-500">{m.text}</span>
+                    <span className="font-semibold text-[var(--accent-text)]">{m.text}</span>
                   ) : (
                     <>
                       <strong className="mr-1.5">{m.playerName}:</strong>
@@ -190,7 +190,7 @@ export function LobbyView({
 
         <section className="glass-card p-5 flex flex-col gap-4">
           <div>
-            <span className="inline-block text-xs font-bold px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-500 mb-2">
+            <span className="inline-block text-xs font-bold px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] mb-2">
               {meta.badge}
             </span>
             <h2 className="text-2xl font-bold">{meta.setupTitle}</h2>

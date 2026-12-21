@@ -48,7 +48,7 @@ export function InviteModal({ open, onClose, roomCode, shareUrl, onToast }) {
         />
         {isRoomMode && (
           <div className="text-center text-base">
-            Room Code: <strong className="text-indigo-500 tracking-widest">{roomCode}</strong>
+            Room Code: <strong className="text-[var(--accent-text)] tracking-widest">{roomCode}</strong>
           </div>
         )}
         <input className="friga-input text-xs text-center" type="text" readOnly value={shareUrl} />

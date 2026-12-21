@@ -81,13 +81,18 @@ export default function App() {
     }
   }, []);
 
-  // Theme & responsive viewport root sizing
+  // Theme & active game mood synchronization
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("friga_theme", theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#040406" : "#f5f7ff");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#060911" : "#f5f7ff");
   }, [theme]);
+
+  useEffect(() => {
+    const gid = roomState?.gameId || selectedHomeGame || "ink_rush";
+    document.documentElement.setAttribute("data-game", gid);
+  }, [roomState?.gameId, selectedHomeGame]);
 
   useEffect(() => {
     let baseVw = window.innerWidth || 1024;
