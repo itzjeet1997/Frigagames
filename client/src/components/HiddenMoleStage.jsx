@@ -1,6 +1,12 @@
 import React, { useState } from "react";
 import { CritterAvatar } from "./CritterAvatar";
 
+const ROLE_META = {
+  civilian: { badge: "🏡 Civilian", cls: "border-emerald-500/45 bg-emerald-500/10" },
+  imposter: { badge: "🕵️ Imposter", cls: "border-rose-500/60 bg-rose-500/10" },
+  white: { badge: "⬜ White", cls: "border-slate-400/60 bg-slate-500/10" },
+};
+
 export function HiddenMoleStage({ roomState, sendWs }) {
   const [hidden, setHidden] = useState(false);
   const [clueInput, setClueInput] = useState("");
@@ -9,37 +15,53 @@ export function HiddenMoleStage({ roomState, sendWs }) {
   const g = roomState.game || {};
   const players = roomState.players || [];
   const speaker = players.find((p) => p.id === g.activeSpeakerId);
-  const caught = players.find((p) => p.id === g.caughtMoleId);
+  const caughtWhite = players.find((p) => p.id === g.caughtWhiteId);
   const isViewerRestricted = roomState.isSpectator || roomState.isAudience;
-  const activeCount = players.filter((p) => p.connected && !p.isAudience).length;
+  const eliminatedSet = new Set(g.eliminatedIds || []);
+  const alivePlayers = players.filter((p) => p.connected && !p.isAudience && !eliminatedSet.has(p.id));
+  const isEliminated = Boolean(g.isEliminated);
+  const yourRole = g.yourRole || "civilian";
+  const roleInfo = ROLE_META[yourRole] || ROLE_META.civilian;
 
   return (
     <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-3">
       <div
         className={`glass-card p-3.5 flex items-center justify-between gap-3 ${
-          !isViewerRestricted && g.isMole && !hidden ? "border-rose-500/60 bg-rose-500/10" : ""
+          !isViewerRestricted && !hidden ? roleInfo.cls : ""
         }`}
       >
         <div className="flex flex-col gap-1 min-w-0">
-          <span className="self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
-            📂 Category: {g.category || "—"}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500">
+              📂 {g.category || "—"}
+            </span>
+            {!isViewerRestricted && !hidden && (
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
+                {roleInfo.badge}
+              </span>
+            )}
+            {isEliminated && (
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-500">
+                👻 Eliminated
+              </span>
+            )}
+          </div>
           <div className="font-extrabold text-sm sm:text-base leading-[1.3] break-words">
             {isViewerRestricted
               ? g.phase === "round_end"
-                ? `🔑 Secret Word: ${g.secretWord}`
+                ? `🔑 Civilian Word: ${g.secretWord}`
                 : roomState.isAudience
-                  ? "🎟️ Audience Watch — Vote during Accusation!"
-                  : "📺 TV Display — Secret roles are on players' phones"
+                  ? "🎟️ Audience Watch — Listen to clues & enjoy the bluffing!"
+                  : "📺 TV Display — Secret roles & words are on players' phones"
               : hidden
                 ? "🙈 Secret Hidden (Tap Peek to reveal)"
                 : g.phase === "round_end"
-                  ? `Secret Word: ${g.secretWord}`
-                  : g.isMole
-                    ? g.decoyWord
-                      ? `🕵️ YOU ARE THE DECOY — Cover Word: ${g.decoyWord}`
-                      : "🕵️ YOU ARE THE DECOY — Blend into the house!"
-                    : `🔑 Secret Word: ${g.secretWord}`}
+                  ? `Civilian Word: ${g.secretWord}`
+                  : yourRole === "white"
+                    ? "⬜ YOU ARE WHITE — You have NO word! Listen & blend in."
+                    : yourRole === "imposter"
+                      ? `🕵️ YOU ARE AN IMPOSTER — Word: ${g.secretWord}`
+                      : `🔑 YOUR WORD: ${g.secretWord}`}
           </div>
         </div>
         {!isViewerRestricted && (
@@ -49,10 +71,29 @@ export function HiddenMoleStage({ roomState, sendWs }) {
         )}
       </div>
 
+      {g.phase !== "role_reveal" && g.phase !== "round_end" && (g.aliveCount > 0 || g.threatCount > 0) && (
+        <div className="flex flex-wrap justify-center gap-2 text-[11px] font-bold">
+          <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
+            👥 {g.aliveCount} Alive
+          </span>
+          <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 border border-rose-500/30">
+            🕵️ {g.threatCount} Hidden Threat{g.threatCount === 1 ? "" : "s"} Left
+          </span>
+        </div>
+      )}
+
+      {g.lastEliminated && g.phase !== "round_end" && (
+        <div className="glass-card px-3.5 py-2 text-xs font-bold text-center bg-amber-500/10 border-amber-500/35">
+          🚨 Eliminated last vote: <strong>{g.lastEliminated.name}</strong> ({ROLE_META[g.lastEliminated.role]?.badge || g.lastEliminated.role})
+        </div>
+      )}
+
       {g.phase === "role_reveal" && (
         <div className="glass-card p-5 text-center flex flex-col items-center gap-3">
-          <h2 className="text-xl font-bold">Memorize Your Role!</h2>
-          <p className="text-xs text-[var(--text-muted)]">Hide your screen if friends are next to you. Tap Ready when set.</p>
+          <h2 className="text-xl font-bold">Memorize Your Role &amp; Word!</h2>
+          <p className="text-xs text-[var(--text-muted)]">
+            Civilians share one word, Imposters get a similar word, and Whites get no word. Tap Ready when set.
+          </p>
           {!isViewerRestricted && (
             <button
               type="button"
@@ -60,7 +101,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
               className={`${g.youReady ? "btn-glass" : "btn-primary"} px-6 py-2.5 text-sm`}
               onClick={() => sendWs({ type: "mole_ready" })}
             >
-              {g.youReady ? `✅ Ready (${g.readyCount || 0}/${activeCount})` : "I'm Ready! 👍"}
+              {g.youReady ? `✅ Ready (${g.readyCount || 0}/${alivePlayers.length})` : "I'm Ready! 👍"}
             </button>
           )}
         </div>
@@ -68,7 +109,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
 
       {((g.clues || []).length > 0 || g.phase === "clue_turn") && (
         <div className="glass-card p-3.5 flex flex-col gap-2">
-          <h3 className="font-bold text-sm">Clue Trail</h3>
+          <h3 className="font-bold text-sm">Clue Trail (Vote Cycle {g.cycle || 1})</h3>
           <div className="flex flex-wrap gap-2">
             {(g.clues || []).length === 0 ? (
               <span className="text-xs text-[var(--text-muted)]">Waiting for first clue...</span>
@@ -87,7 +128,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
 
       {g.phase === "clue_turn" && (
         <div className="glass-card p-5 text-center flex flex-col items-center gap-3">
-          {!isViewerRestricted && g.activeSpeakerId === roomState.youId ? (
+          {!isViewerRestricted && !isEliminated && g.activeSpeakerId === roomState.youId ? (
             <>
               <h3 className="font-bold text-base">🎤 Your Turn! Give a subtle clue</h3>
               <form
@@ -102,7 +143,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
                 <input
                   className="friga-input"
                   maxLength={32}
-                  placeholder={g.isMole ? "Bluff smoothly (1–2 words)..." : "Hint without spoiling..."}
+                  placeholder={yourRole === "civilian" ? "Hint without spoiling..." : "Bluff smoothly (1–2 words)..."}
                   value={clueInput}
                   onChange={(e) => setClueInput(e.target.value)}
                 />
@@ -122,9 +163,9 @@ export function HiddenMoleStage({ roomState, sendWs }) {
           <div className="text-3xl">🗣️</div>
           <h3 className="font-bold text-lg">Debate Time! Interrogate the Suspects</h3>
           <p className="text-xs text-[var(--text-muted)]">
-            Discuss the Clue Trail face-to-face. Voting unlocks when the clock hits zero or players tap ready.
+            Discuss clues face-to-face. Voting unlocks when the clock hits zero or alive players tap ready.
           </p>
-          {!isViewerRestricted && (
+          {!isViewerRestricted && !isEliminated && (
             <button type="button" className="btn-primary px-5 py-2 text-sm" onClick={() => sendWs({ type: "mole_skip_discussion" })}>
               Ready to Vote ({g.discussionReady || 0}) →
             </button>
@@ -134,12 +175,16 @@ export function HiddenMoleStage({ roomState, sendWs }) {
 
       {g.phase === "mole_vote" && (
         <div className="glass-card p-4 text-center flex flex-col gap-3">
-          <h3 className="font-bold text-lg">🕵️ Who is the Decoy?</h3>
-          <p className="text-xs text-[var(--text-muted)]">Debate out loud &amp; tap your suspect ({g.voteCount || 0} voted)</p>
-          {!roomState.isSpectator && (
+          <h3 className="font-bold text-lg">🕵️ Vote Out a Suspect!</h3>
+          <p className="text-xs text-[var(--text-muted)]">
+            {isEliminated
+              ? `You were eliminated earlier — watch as remaining players vote (${g.voteCount || 0}/${alivePlayers.length})`
+              : `Tap who you think is an Imposter or White (${g.voteCount || 0}/${alivePlayers.length} voted)`}
+          </p>
+          {!isViewerRestricted && !isEliminated && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {players
-                .filter((p) => p.connected && !p.isAudience && p.id !== roomState.youId)
+              {alivePlayers
+                .filter((p) => p.id !== roomState.youId)
                 .map((p) => (
                   <button
                     key={p.id}
@@ -162,10 +207,10 @@ export function HiddenMoleStage({ roomState, sendWs }) {
 
       {g.phase === "mole_guess" && (
         <div className="glass-card p-5 text-center flex flex-col items-center gap-3">
-          {!isViewerRestricted && g.caughtMoleId === roomState.youId ? (
+          {!isViewerRestricted && g.caughtWhiteId === roomState.youId ? (
             <>
-              <h3 className="font-bold text-base">🚨 You were caught! Last chance to steal +250!</h3>
-              <p className="text-xs text-[var(--text-muted)]">Guess the Citizens&apos; secret word in &ldquo;{g.category}&rdquo;:</p>
+              <h3 className="font-bold text-base">⬜ You were caught! Guess Civilians&apos; word for 10 pts!</h3>
+              <p className="text-xs text-[var(--text-muted)]">Category: &ldquo;{g.category}&rdquo;</p>
               <form
                 className="flex w-full max-w-md gap-2"
                 onSubmit={(e) => {
@@ -177,7 +222,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
               >
                 <input
                   className="friga-input"
-                  placeholder="Type the secret word..."
+                  placeholder="Type Civilians' secret word..."
                   value={guessInput}
                   onChange={(e) => setGuessInput(e.target.value)}
                 />
@@ -188,8 +233,8 @@ export function HiddenMoleStage({ roomState, sendWs }) {
             </>
           ) : (
             <>
-              <h3 className="font-bold text-base">🎯 {caught ? caught.name : "The Mole"} was caught!</h3>
-              <p className="text-xs text-[var(--text-muted)]">Waiting to see if they can guess the secret word...</p>
+              <h3 className="font-bold text-base">⬜ {caughtWhite ? caughtWhite.name : "White"} was caught!</h3>
+              <p className="text-xs text-[var(--text-muted)]">They get one chance to guess Civilians&apos; secret word for 10 points...</p>
             </>
           )}
         </div>
@@ -197,56 +242,33 @@ export function HiddenMoleStage({ roomState, sendWs }) {
 
       {g.phase === "round_end" && (
         <>
-          {(() => {
-            const moles = (g.moleIds || []).map((id) => players.find((p) => p.id === id)?.name).filter(Boolean);
-            const summaryText = g.roundSummary || "Round Complete";
-            const moleCaught = summaryText.includes("caught") && !summaryText.includes("stole");
-            return (
-              <div
-                className={`glass-card p-5 text-center border-2 ${
-                  moleCaught ? "border-emerald-500/60 bg-emerald-500/10" : "border-rose-500/60 bg-rose-500/10"
-                }`}
-              >
-                <div className="text-xs font-extrabold tracking-widest mb-1">
-                  {moleCaught ? "🚨 SUSPECT EJECTED" : "🕵️ MOLE SLIPPED AWAY"}
-                </div>
-                <h2 className="text-xl font-extrabold">{summaryText}</h2>
-                <p className="text-xs text-[var(--text-muted)] mt-1">
-                  Decoy: {moles.join(", ") || "—"} • Secret Word: &ldquo;{g.secretWord}&rdquo;
-                  {g.decoyWord ? ` • Cover Word: "${g.decoyWord}"` : ""}
-                </p>
-              </div>
-            );
-          })()}
+          <div className="glass-card p-5 text-center border-2 border-indigo-500/45 bg-indigo-500/10">
+            <div className="text-xs font-extrabold tracking-widest mb-1">HOUSE OF DECOY — ROUND RESULTS</div>
+            <h2 className="text-lg sm:text-xl font-extrabold leading-snug break-words">{g.roundSummary || "Round Complete"}</h2>
+            <p className="text-xs text-[var(--text-muted)] mt-1.5">
+              Civilian Word: <strong>&ldquo;{g.secretWord}&rdquo;</strong>
+              {g.decoyWord ? ` • Imposter Word: "${g.decoyWord}"` : ""}
+            </p>
+          </div>
 
           {(g.voteCounts || []).length > 0 && (
             <div className="glass-card p-3.5 flex flex-col gap-2">
-              <h4 className="font-bold text-sm">📊 Suspicion Vote Tally</h4>
-              {(() => {
-                const total = Math.max(1, (g.voteCounts || []).reduce((acc, v) => acc + v.votes, 0));
-                return (g.voteCounts || []).map((vc, i) => {
-                  const pct = Math.round((vc.votes / total) * 100);
-                  return (
-                    <div key={i} className="grid grid-cols-[minmax(80px,1.2fr)_2fr_auto] items-center gap-2 text-xs">
-                      <span className="truncate font-semibold">
-                        {vc.name}
-                        {vc.isMole ? " 🕵️" : ""}
-                      </span>
-                      <div className="h-3 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            vc.isMole ? "bg-gradient-to-r from-rose-500 to-amber-500" : "bg-gradient-to-r from-indigo-500 to-pink-500"
-                          }`}
-                          style={{ width: `${Math.max(5, pct)}%` }}
-                        />
-                      </div>
-                      <span className="font-bold text-[var(--text-muted)]">
-                        {vc.votes} vote{vc.votes === 1 ? "" : "s"}
-                      </span>
+              <h4 className="font-bold text-sm">🎭 Secret Roles &amp; Round Payout (10-pt Pool)</h4>
+              {(g.voteCounts || []).map((vc, i) => {
+                const badge = ROLE_META[vc.role]?.badge || vc.role;
+                return (
+                  <div key={i} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--surface-subtle)] text-xs">
+                    <div className="min-w-0">
+                      <strong className="truncate">{vc.name}</strong>
+                      <span className="ml-2 text-[var(--text-muted)]">{badge}</span>
+                      {vc.eliminated && <span className="ml-1.5 text-[10px] text-rose-500">(Eliminated)</span>}
                     </div>
-                  );
-                });
-              })()}
+                    <strong className={vc.roundPoints > 0 ? "text-emerald-500 shrink-0" : "text-[var(--text-muted)] shrink-0"}>
+                      {vc.roundPoints > 0 ? `+${vc.roundPoints} pts` : "+0"}
+                    </strong>
+                  </div>
+                );
+              })}
             </div>
           )}
         </>

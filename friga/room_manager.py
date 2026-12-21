@@ -1,6 +1,7 @@
 """Room lifecycle, player sessions, TV spectators, and host locking for Friga Games."""
 
 import asyncio
+import math
 import random
 import secrets
 import time
@@ -8,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from friga.games import GAME_REGISTRY, GamePlugin
-from friga.words import CUSTOM_1000_WORDS, WORD_PACKS, get_pack_catalog, get_thats_odd_categories
+from friga.words import WORD_PACKS, get_pack_catalog, get_thats_odd_categories
 from friga.ws import WebSocketConnection
 
 ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -22,6 +23,7 @@ COLOR_CHOICES = [
     "#3b82f6", "#06b6d4", "#10b981", "#f59e0b",
 ]
 DRAWER_GRACE_SECONDS = 6.0
+HOST_RECONNECT_SECONDS = 60.0
 PLAYER_RETAIN_SECONDS = 120.0
 
 
@@ -36,13 +38,18 @@ class Player:
     is_host: bool = False
     is_audience: bool = False
     connected: bool = True
-    score: int = 0
+    score: float = 0
     guessed: bool = False
-    round_points: int = 0
+    round_points: float = 0
     streak: int = 0
     night_wins: int = 0
-    night_score: int = 0
+    night_score: float = 0
     disconnected_at: Optional[float] = None
+
+    @staticmethod
+    def _clean_num(val: float) -> Any:
+        r = round(float(val), 1)
+        return int(r) if r.is_integer() else r
 
     def to_public(self) -> Dict[str, Any]:
         return {
@@ -53,33 +60,32 @@ class Player:
             "isHost": self.is_host,
             "isAudience": self.is_audience,
             "connected": self.connected,
-            "score": self.score,
+            "score": self._clean_num(self.score),
             "guessed": self.guessed,
-            "roundPoints": self.round_points,
+            "roundPoints": self._clean_num(self.round_points),
             "streak": self.streak,
             "nightWins": self.night_wins,
-            "nightScore": self.night_score,
+            "nightScore": self._clean_num(self.night_score),
         }
 
 
 class Room:
     """A single Friga room hosting one dedicated party game."""
 
-    def __init__(self, code: str, game_id: str = "ink_rush") -> None:
+    def __init__(self, code: str, game_id: str = "ink_rush", manager: Optional["RoomManager"] = None) -> None:
         self.code = code
+        self.manager = manager
         self.players: Dict[str, Player] = {}
         self.spectators: Dict[str, WebSocketConnection] = {}
         self.paused: bool = False
         self.settings: Dict[str, Any] = {
             "safe_mode": False,
-            # Ink Rush
+            # Sketch Roulette
             "rounds": 3,
-            "draw_time": 80,
+            "draw_time": 90,
             "word_choices": 3,
             "max_hints": 2,
             "packs": list(WORD_PACKS.keys()),
-            "custom_words": [],
-            "custom_only": False,
             "ink_vanishing": False,
             "ink_panic": False,
             "ink_mode": "classic",
@@ -87,17 +93,15 @@ class Room:
             "odd_rounds": 5,
             "odd_answer_time": 40,
             "odd_categories": ["everyday", "food_cravings", "travel_places", "pop_media", "wild_hypotheticals"],
-            "odd_custom_prompts": [],
-            "odd_custom_only": False,
-            # House of Decoy
-            "mole_mode": "pairs",
+            # House of Decoy (Classic Bank only)
             "mole_rounds": 3,
             "mole_clue_time": 25,
             "mole_discussion_time": 20,
-            "mole_two_moles": False,
-            # Signal Grid
+            "mole_imposters": 1,
+            "mole_whites": 1,
+            # Blind Matrix
             "grid_turn_time": 0,
-            # Blitz Quiz
+            # Blitz Gambit
             "blitz_rounds": 6,
             "blitz_time": 18,
         }
@@ -106,6 +110,8 @@ class Room:
         self.game: GamePlugin = GAME_REGISTRY[valid_gid](self)
         self.created_at = time.monotonic()
         self.empty_since: Optional[float] = None
+        self.host_grace_seconds: float = HOST_RECONNECT_SECONDS
+        self.host_disconnect_deadline: Optional[float] = None
         self._grace_tasks: Dict[str, asyncio.Task] = {}
 
     def connected_players(self) -> List[Player]:
@@ -164,6 +170,11 @@ class Room:
 
     async def broadcast_state(self) -> None:
         players_payload = [p.to_public() for p in self.players.values()]
+        host_grace_left = (
+            max(0, int(math.ceil(self.host_disconnect_deadline - time.monotonic())))
+            if self.host_disconnect_deadline is not None
+            else 0
+        )
         tasks = []
         for p in self.players.values():
             if p.connected and p.ws and not p.ws.closed:
@@ -174,6 +185,7 @@ class Room:
                     "isSpectator": False,
                     "isAudience": p.is_audience,
                     "paused": self.paused,
+                    "hostGraceLeft": host_grace_left,
                     "gameId": self.game_id,
                     "players": players_payload,
                     "spectatorCount": len(self.spectators),
@@ -195,6 +207,7 @@ class Room:
                         "isSpectator": True,
                         "isAudience": False,
                         "paused": self.paused,
+                        "hostGraceLeft": host_grace_left,
                         "gameId": self.game_id,
                         "players": players_payload,
                         "spectatorCount": len(self.spectators),
@@ -261,6 +274,8 @@ class Room:
             task = self._grace_tasks.pop(existing.id, None)
             if task and not task.done():
                 task.cancel()
+            if existing.is_host:
+                self.host_disconnect_deadline = None
 
             old_ws = existing.ws
             existing.ws = ws
@@ -339,9 +354,17 @@ class Room:
         if not self.connected_humans() and not self.spectators:
             self.empty_since = time.monotonic()
 
+        wait_sec = int(self.host_grace_seconds)
+        if player.is_host:
+            self.host_disconnect_deadline = time.monotonic() + self.host_grace_seconds
+        msg = (
+            f"👑 Host {player.name} disconnected — game ends in {wait_sec}s if they don't return!"
+            if player.is_host
+            else f"📡 {player.name} disconnected (holding seat...)"
+        )
         await self.broadcast({
             "type": "system_notice",
-            "message": f"📡 {player.name} disconnected (holding seat...)",
+            "message": msg,
             "tone": "leave",
         })
         await self.broadcast_state()
@@ -351,32 +374,53 @@ class Room:
             old_task.cancel()
         self._grace_tasks[player.id] = asyncio.create_task(self._handle_disconnect_grace(player.id))
 
+    async def close_room(self, reason: str) -> None:
+        if self.manager:
+            self.manager.rooms.pop(self.code, None)
+        targets = [
+            p.ws for p in self.players.values()
+            if p.connected and p.ws and not p.ws.closed
+        ]
+        targets.extend(ws for ws in self.spectators.values() if not ws.closed)
+        for ws in targets:
+            try:
+                await ws.send_json({"type": "kicked", "reason": reason})
+                await ws.close(1000, reason[:100])
+            except Exception:
+                pass
+        await self.cleanup()
+
     async def _handle_disconnect_grace(self, player_id: str) -> None:
         try:
-            await asyncio.sleep(DRAWER_GRACE_SECONDS)
+            target_player = self.players.get(player_id)
+            is_host = bool(target_player and target_player.is_host)
+            first_step = min(DRAWER_GRACE_SECONDS, self.host_grace_seconds) if is_host else DRAWER_GRACE_SECONDS
+            await asyncio.sleep(first_step)
             player = self.players.get(player_id)
             if not player or player.connected:
                 return
             await self.game.on_player_leave(player)
 
+            if player.is_host:
+                rem = max(0.0, self.host_grace_seconds - first_step)
+                if rem > 0:
+                    await asyncio.sleep(rem)
+                player = self.players.get(player_id)
+                if player and not player.connected and player.is_host:
+                    await self.close_room(
+                        f"Host ({player.name}) did not return within {int(self.host_grace_seconds)}s. Game ended and room closed."
+                    )
+                return
+
             await asyncio.sleep(PLAYER_RETAIN_SECONDS)
             player = self.players.get(player_id)
             if player and not player.connected:
-                was_host = player.is_host
                 self.players.pop(player_id, None)
                 await self.broadcast({
                     "type": "system_notice",
                     "message": f"{player.name} left the room.",
                     "tone": "leave",
                 })
-                if was_host:
-                    new_host = self._ensure_host()
-                    if new_host:
-                        await self.broadcast({
-                            "type": "system_notice",
-                            "message": f"👑 {new_host.name} is now the room host.",
-                            "tone": "info",
-                        })
                 await self.broadcast_state()
         except asyncio.CancelledError:
             return
@@ -414,20 +458,12 @@ class Room:
             if not player.is_host or self.game.phase != "lobby":
                 return
             rounds = max(1, min(10, int(payload.get("rounds", self.settings["rounds"]))))
-            draw_time = max(20, min(180, int(payload.get("draw_time", self.settings["draw_time"]))))
+            draw_time = max(30, min(180, int(payload.get("draw_time", self.settings["draw_time"]))))
             word_choices = max(2, min(5, int(payload.get("word_choices", self.settings["word_choices"]))))
             max_hints = max(0, min(4, int(payload.get("max_hints", self.settings["max_hints"]))))
             packs = payload.get("packs", self.settings["packs"])
             if not isinstance(packs, list):
                 packs = self.settings["packs"]
-
-            raw_custom = payload.get("custom_words", self.settings["custom_words"])
-            if isinstance(raw_custom, str):
-                custom_words = [w.strip() for w in raw_custom.split(",") if w.strip()]
-            elif isinstance(raw_custom, list):
-                custom_words = [str(w).strip() for w in raw_custom if str(w).strip()]
-            else:
-                custom_words = self.settings["custom_words"]
 
             odd_rounds = max(1, min(10, int(payload.get("odd_rounds", self.settings["odd_rounds"]))))
             odd_answer_time = max(20, min(90, int(payload.get("odd_answer_time", self.settings["odd_answer_time"]))))
@@ -435,20 +471,13 @@ class Room:
             if not isinstance(odd_categories, list):
                 odd_categories = self.settings["odd_categories"]
 
-            raw_odd_prompts = payload.get("odd_custom_prompts", self.settings["odd_custom_prompts"])
-            if isinstance(raw_odd_prompts, str):
-                odd_prompts = [p.strip() for p in raw_odd_prompts.replace("|", "\n").splitlines() if p.strip()]
-            elif isinstance(raw_odd_prompts, list):
-                odd_prompts = [str(p).strip() for p in raw_odd_prompts if str(p).strip()]
-            else:
-                odd_prompts = self.settings["odd_custom_prompts"]
-
-            mole_mode = str(payload.get("mole_mode", self.settings["mole_mode"]))
-            if mole_mode not in ("pairs", "blank"):
-                mole_mode = "pairs"
             mole_rounds = max(1, min(8, int(payload.get("mole_rounds", self.settings["mole_rounds"]))))
             mole_clue_time = max(15, min(60, int(payload.get("mole_clue_time", self.settings["mole_clue_time"]))))
             mole_disc_time = max(0, min(60, int(payload.get("mole_discussion_time", self.settings["mole_discussion_time"]))))
+            mole_imposters = max(0, min(3, int(payload.get("mole_imposters", self.settings["mole_imposters"]))))
+            mole_whites = max(0, min(2, int(payload.get("mole_whites", self.settings["mole_whites"]))))
+            if mole_imposters == 0 and mole_whites == 0:
+                mole_imposters = 1
             grid_turn_time = max(0, min(120, int(payload.get("grid_turn_time", self.settings["grid_turn_time"]))))
             ink_mode = str(payload.get("ink_mode", self.settings["ink_mode"]))
             if ink_mode not in ("classic", "knockoff", "relay"):
@@ -463,42 +492,20 @@ class Room:
                 "word_choices": word_choices,
                 "max_hints": max_hints,
                 "packs": [str(p) for p in packs],
-                "custom_words": custom_words[:1500],
-                "custom_only": bool(payload.get("custom_only", self.settings["custom_only"])),
                 "ink_vanishing": bool(payload.get("ink_vanishing", self.settings["ink_vanishing"])),
                 "ink_panic": bool(payload.get("ink_panic", self.settings["ink_panic"])),
                 "ink_mode": ink_mode,
                 "odd_rounds": odd_rounds,
                 "odd_answer_time": odd_answer_time,
                 "odd_categories": [str(c) for c in odd_categories],
-                "odd_custom_prompts": odd_prompts[:60],
-                "odd_custom_only": bool(payload.get("odd_custom_only", self.settings["odd_custom_only"])),
-                "mole_mode": mole_mode,
                 "mole_rounds": mole_rounds,
                 "mole_clue_time": mole_clue_time,
                 "mole_discussion_time": mole_disc_time,
-                "mole_two_moles": bool(payload.get("mole_two_moles", self.settings["mole_two_moles"])),
+                "mole_imposters": mole_imposters,
+                "mole_whites": mole_whites,
                 "grid_turn_time": grid_turn_time,
                 "blitz_rounds": blitz_rounds,
                 "blitz_time": blitz_time,
-            })
-            await self.broadcast_state()
-            return
-
-        if msg_type == "load_custom_1000":
-            if not player.is_host or self.game.phase != "lobby":
-                return
-            merged = list(self.settings.get("custom_words", []))
-            seen = {w.strip().lower() for w in merged}
-            for w in CUSTOM_1000_WORDS:
-                if w.lower() not in seen:
-                    seen.add(w.lower())
-                    merged.append(w)
-            self.settings["custom_words"] = merged[:1500]
-            await self.broadcast({
-                "type": "system_notice",
-                "message": f"📚 Loaded {len(self.settings['custom_words'])} custom Sketch Roulette words!",
-                "tone": "info",
             })
             await self.broadcast_state()
             return
@@ -546,6 +553,17 @@ class Room:
             return
 
         if msg_type == "leave_room":
+            if player.is_host:
+                ws = player.ws
+                if ws is not None:
+                    await self.disconnect_player(player, ws)
+                player.ws = None
+                if ws and not ws.closed:
+                    try:
+                        await ws.close(1000, "Host left room")
+                    except Exception:
+                        pass
+                return
             await self.broadcast({
                 "type": "system_notice",
                 "message": f"👋 {player.name} left the room.",
@@ -581,6 +599,8 @@ class Room:
 class RoomManager:
     """Tracks all active rooms and sweeps stale empty rooms."""
 
+    MAX_ROOMS = 80
+
     def __init__(self) -> None:
         self.rooms: Dict[str, Room] = {}
 
@@ -591,9 +611,11 @@ class RoomManager:
                 return code
         return "".join(random.choice(ROOM_ALPHABET) for _ in range(6))
 
-    def create_room(self, game_id: str = "ink_rush") -> Room:
+    def create_room(self, game_id: str = "ink_rush") -> Optional[Room]:
+        if len(self.rooms) >= self.MAX_ROOMS:
+            return None
         code = self.generate_code()
-        room = Room(code=code, game_id=game_id)
+        room = Room(code=code, game_id=game_id, manager=self)
         self.rooms[code] = room
         return room
 

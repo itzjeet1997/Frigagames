@@ -18,6 +18,7 @@ export function LobbyView({
   onUpdateSettings,
 }) {
   const [chatText, setChatText] = useState("");
+  const [armedAction, setArmedAction] = useState("");
   const players = roomState.players || [];
   const you = players.find((p) => p.id === roomState.youId) || null;
   const isHost = Boolean(you && you.isHost);
@@ -94,18 +95,36 @@ export function LobbyView({
                       {p.connected && (
                         <button
                           type="button"
-                          className="btn-glass px-2 py-1 text-[11px]"
-                          onClick={() => sendWs({ type: "transfer_host", targetId: p.id })}
+                          className={`btn-glass px-2 py-1 text-[11px] ${armedAction === `host:${p.id}` ? "border-amber-500 bg-amber-500/20 text-amber-600" : ""}`}
+                          onClick={() => {
+                            const key = `host:${p.id}`;
+                            if (armedAction === key) {
+                              setArmedAction("");
+                              sendWs({ type: "transfer_host", targetId: p.id });
+                            } else {
+                              setArmedAction(key);
+                              setTimeout(() => setArmedAction((cur) => (cur === key ? "" : cur)), 3000);
+                            }
+                          }}
                         >
-                          👑 Host
+                          {armedAction === `host:${p.id}` ? "Tap Confirm" : "👑 Host"}
                         </button>
                       )}
                       <button
                         type="button"
-                        className="btn-glass px-2 py-1 text-[11px]"
-                        onClick={() => sendWs({ type: "kick_player", targetId: p.id })}
+                        className={`btn-glass px-2 py-1 text-[11px] ${armedAction === `kick:${p.id}` ? "border-rose-500 bg-rose-500/20 text-rose-500" : ""}`}
+                        onClick={() => {
+                          const key = `kick:${p.id}`;
+                          if (armedAction === key) {
+                            setArmedAction("");
+                            sendWs({ type: "kick_player", targetId: p.id });
+                          } else {
+                            setArmedAction(key);
+                            setTimeout(() => setArmedAction((cur) => (cur === key ? "" : cur)), 3000);
+                          }
+                        }}
                       >
-                        Remove
+                        {armedAction === `kick:${p.id}` ? "Sure?" : "Remove"}
                       </button>
                     </div>
                   )}
@@ -115,7 +134,7 @@ export function LobbyView({
           </section>
 
           <section className="glass-card p-4 flex flex-col gap-2.5">
-            <h3 className="font-bold text-sm">Gathering Chat</h3>
+            <h3 className="font-bold text-sm">Just Chat</h3>
             <div className="max-h-40 overflow-y-auto flex flex-col gap-1.5 text-xs">
               {chatLog.map((m, idx) => (
                 <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-subtle)]">

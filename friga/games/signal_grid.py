@@ -39,6 +39,7 @@ class SignalGridGame(GamePlugin):
 
         self.phase_end_ts: float = 0.0
         self.tile_hits: Dict[str, int] = {}
+        self.tile_pings: Dict[int, List[str]] = {}
         self._tick_task: Optional[asyncio.Task] = None
 
     def _turn_time(self) -> int:
@@ -153,6 +154,7 @@ class SignalGridGame(GamePlugin):
         self.winner_team = None
         self.win_reason = ""
         self.tile_hits.clear()
+        self.tile_pings.clear()
         for p in self.room.players.values():
             p.score = 0
             p.round_points = 0
@@ -170,6 +172,7 @@ class SignalGridGame(GamePlugin):
         self.current_clue = None
         self.clue_history = []
         self.winner_team = None
+        self.tile_pings.clear()
         self._sync_lobby_teams()
         await self.room.broadcast_state()
 
@@ -201,8 +204,6 @@ class SignalGridGame(GamePlugin):
         return awards
 
     async def _finish_with_winner(self, winner: Optional[str], reason: str) -> None:
-        await self.cleanup()
-        self.phase = "podium"
         self.winner_team = winner
         self.win_reason = reason
 
@@ -212,31 +213,13 @@ class SignalGridGame(GamePlugin):
             elif not winner:
                 p.score += 50
 
-        rankings = [
-            {
-                "id": p.id,
-                "name": p.name,
-                "avatar": p.avatar,
-                "color": p.color,
-                "score": p.score,
-                "team": self.teams.get(p.id, "red"),
-            }
-            for p in sorted(self.room.players.values(), key=lambda x: x.score, reverse=True)
-        ]
-        self.room.record_match_results(rankings)
-        await self.room.broadcast({
-            "type": "match_finished",
-            "gameId": self.game_id,
-            "rankings": rankings,
-            "gallery": [],
-            "awards": self._compute_awards(),
-        })
-        await self.room.broadcast_state()
+        await self.finish_with_podium(self._compute_awards())
 
     def _switch_turn(self) -> None:
         self.subphase = "clue"
         self.current_clue = None
         self.guesses_left = 0
+        self.tile_pings.clear()
         self._reset_turn_clock()
         if self.coop_mode:
             self.coop_turns_left -= 1
@@ -258,7 +241,7 @@ class SignalGridGame(GamePlugin):
                 if left <= 0:
                     await self.room.broadcast({
                         "type": "system_notice",
-                        "message": f"⌛ Time expired for {self.active_team.title()} Squad!",
+                        "message": f"⌛ Time expired for {self.active_team.title()} Team!",
                         "tone": "warn",
                     })
                     self._switch_turn()
@@ -294,7 +277,7 @@ class SignalGridGame(GamePlugin):
             self._sync_lobby_teams()
             await self.room.broadcast({
                 "type": "system_notice",
-                "message": "🔀 Squads & Signal Leads rotated!",
+                "message": "🔀 Red vs Blue Teams & Signal Leads rotated!",
                 "tone": "good",
             })
             await self.room.broadcast_state()
@@ -326,10 +309,12 @@ class SignalGridGame(GamePlugin):
             if not raw_word or not any(ch.isalpha() for ch in raw_word):
                 return
             unrevealed = {t["word"] for t in self.board if not t["revealed"]}
-            if raw_word in unrevealed:
+            if raw_word in unrevealed or (
+                len(raw_word) >= 4 and any(raw_word in w or w in raw_word for w in unrevealed)
+            ):
                 await self.room.send_to(player.id, {
                     "type": "system_notice",
-                    "message": "Your clue cannot match an unrevealed word on the board!",
+                    "message": "Your clue cannot match or contain an unrevealed word on the board!",
                     "tone": "warn",
                 })
                 return
@@ -348,6 +333,22 @@ class SignalGridGame(GamePlugin):
             await self.room.broadcast_state()
             return
 
+        if msg_type == "grid_ping_tile" and self.phase == "playing" and self.subphase == "guess":
+            if self.teams.get(player.id) != self.active_team or self.roles.get(player.id) != "operative":
+                return
+            idx = int(payload.get("index", -1))
+            if not (0 <= idx < 25) or self.board[idx]["revealed"]:
+                return
+            bucket = self.tile_pings.setdefault(idx, [])
+            if player.name in bucket:
+                bucket.remove(player.name)
+            else:
+                bucket.append(player.name)
+            if not bucket:
+                self.tile_pings.pop(idx, None)
+            await self.room.broadcast_state()
+            return
+
         if msg_type == "grid_tap_tile" and self.phase == "playing" and self.subphase == "guess":
             if self.teams.get(player.id) != self.active_team or self.roles.get(player.id) != "operative":
                 return
@@ -363,7 +364,7 @@ class SignalGridGame(GamePlugin):
 
             if color == "hazard":
                 winner = None if self.coop_mode else ("blue" if self.active_team == "red" else "red")
-                reason = f"💥 {player.name} hit the Hazard tile ({tile['word']})!"
+                reason = f"💀 {player.name} hit the Black Kill Word ({tile['word']})!"
                 await self._finish_with_winner(winner, reason)
                 return
 
@@ -373,14 +374,14 @@ class SignalGridGame(GamePlugin):
                 if self._remaining_count(self.active_team) == 0:
                     await self._finish_with_winner(
                         self.active_team,
-                        f"🎯 {self.active_team.title()} Squad cleared every signal tile!",
+                        f"🎯 {self.active_team.title()} Team cleared all their words!",
                     )
                     return
                 self.guesses_left -= 1
                 if self.guesses_left <= 0:
                     self._switch_turn()
                     if self.coop_mode and self.coop_turns_left <= 0:
-                        await self._finish_with_winner(None, "⌛ Out of turns in Co-op Squad mode!")
+                        await self._finish_with_winner(None, "⌛ Out of turns in Co-op mode!")
                         return
                 await self.room.broadcast_state()
                 return
@@ -389,7 +390,7 @@ class SignalGridGame(GamePlugin):
                 if self._remaining_count(color) == 0:
                     await self._finish_with_winner(
                         color,
-                        f"⚡ {color.title()} Squad won when {player.name} uncovered their final tile!",
+                        f"⚡ {color.title()} Team won when {player.name} uncovered their final word!",
                     )
                     return
 
@@ -411,17 +412,7 @@ class SignalGridGame(GamePlugin):
             return
 
         if msg_type == "guess_chat":
-            safe = bool(self.room.settings.get("safe_mode", False))
-            text = filter_family_text(str(payload.get("text", "")).strip()[:120], safe)
-            if text:
-                await self.room.broadcast({
-                    "type": "chat_message",
-                    "playerId": player.id,
-                    "playerName": player.name,
-                    "avatar": player.avatar,
-                    "text": text,
-                    "kind": "normal",
-                })
+            await self.emit_chat(player, payload.get("text", ""))
             return
 
         if msg_type == "play_again" and player.is_host and self.phase == "podium":
@@ -430,30 +421,41 @@ class SignalGridGame(GamePlugin):
     async def on_player_join(self, player: "Player", is_reconnect: bool) -> None:
         if self.phase == "lobby":
             self._sync_lobby_teams()
+        elif self.phase == "playing":
+            if player.id not in self.teams:
+                if self.coop_mode:
+                    self.teams[player.id] = "red"
+                else:
+                    red_cnt = sum(1 for p in self.room.connected_players() if self.teams.get(p.id) == "red")
+                    blue_cnt = sum(1 for p in self.room.connected_players() if self.teams.get(p.id) == "blue")
+                    self.teams[player.id] = "red" if red_cnt <= blue_cnt else "blue"
+                self.roles[player.id] = "operative"
+            await self.room.broadcast_state()
         elif self.phase == "podium":
-            rankings = [
-                {
-                    "id": p.id,
-                    "name": p.name,
-                    "avatar": p.avatar,
-                    "color": p.color,
-                    "score": p.score,
-                }
-                for p in sorted(self.room.players.values(), key=lambda x: x.score, reverse=True)
-            ]
-            await self.room.send_to(player.id, {
-                "type": "match_finished",
-                "gameId": self.game_id,
-                "rankings": rankings,
-                "gallery": [],
-                "awards": self._compute_awards(),
-            })
+            await self.send_podium_to_player(player, self._compute_awards())
 
     async def on_player_leave(self, player: "Player") -> None:
         if self.phase == "lobby":
             self._sync_lobby_teams()
-        elif self.phase == "playing" and len(self.room.connected_players()) < 2:
-            await self.reset_to_lobby()
+        elif self.phase == "playing":
+            connected = self.room.connected_players()
+            if len(connected) < 2:
+                await self.reset_to_lobby()
+                return
+            teams_to_check = ("red",) if self.coop_mode else ("red", "blue")
+            changed = False
+            for t in teams_to_check:
+                members = [p for p in connected if self.teams.get(p.id) == t]
+                if members and not any(self.roles.get(p.id) == "lead" for p in members):
+                    self.roles[members[0].id] = "lead"
+                    changed = True
+                    await self.room.broadcast({
+                        "type": "system_notice",
+                        "message": f"📡 {members[0].name} stepped up as {t.title()} Signal Lead!",
+                        "tone": "info",
+                    })
+            if changed:
+                await self.room.broadcast_state()
 
     def get_public_state(self, viewer: "Player") -> Dict[str, Any]:
         is_lead = self.roles.get(viewer.id) == "lead" and viewer.id != "__tv__"
@@ -464,6 +466,7 @@ class SignalGridGame(GamePlugin):
                 "word": t["word"],
                 "revealed": t["revealed"],
                 "color": t["color"] if (t["revealed"] or show_keymap) else "hidden",
+                "pings": self.tile_pings.get(idx, []) if (not t["revealed"] and (self.teams.get(viewer.id) == self.active_team or viewer.id == "__tv__")) else [],
             }
             for idx, t in enumerate(self.board)
         ]

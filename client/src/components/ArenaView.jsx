@@ -56,7 +56,10 @@ export function ArenaView({
     let base = "Playing";
     if (gid === "ink_rush") base = p.id === g.drawerId ? "✏️ Drawing" : p.guessed ? "✅ Guessed" : "Guessing";
     else if (gid === "thats_odd") base = p.guessed ? "✅ Answered" : "Thinking...";
-    else if (gid === "hidden_mole") base = p.id === g.activeSpeakerId ? "🎤 Clue" : p.guessed ? "✅ Voted" : "Listening";
+    else if (gid === "hidden_mole") {
+      const elim = (g.eliminatedIds || []).includes(p.id);
+      base = elim ? "👻 Eliminated" : p.id === g.activeSpeakerId ? "🎤 Clue" : p.guessed ? "✅ Voted" : "Alive";
+    }
     else if (gid === "signal_grid") {
       const t = (g.teams || {})[p.id] === "blue" ? "🔵" : "🔴";
       const r = (g.roles || {})[p.id] === "lead" ? "Lead" : "Operative";

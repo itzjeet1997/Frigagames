@@ -8,7 +8,7 @@ import struct
 from typing import Any, Dict, Optional
 
 WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-MAX_PAYLOAD_BYTES = 2 * 1024 * 1024  # 2 MB cap per frame
+MAX_PAYLOAD_BYTES = 256 * 1024  # 256 KB cap per frame
 
 
 class WebSocketClosed(Exception):

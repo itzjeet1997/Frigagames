@@ -26,7 +26,7 @@ export const GAME_META = {
     badgeCount: "3+ Players",
     minPlayers: 3,
     setupTitle: "House of Decoy Lobby",
-    tagline: "Everyone holds the secret word except one bluffer inside the house. Expose the decoy!",
+    tagline: "Civilians share one word, Imposters get a lookalike, Whites get none!",
     chatHint: "Table debate (word auto-hidden)...",
   },
   signal_grid: {
@@ -36,15 +36,15 @@ export const GAME_META = {
     badgeCount: "2+ / 4+",
     minPlayers: 2,
     setupTitle: "Blind Matrix Lobby",
-    tagline: "One 5×5 word board, razor-sharp one-word clues, zero room for error.",
-    chatHint: "Squad chat...",
+    tagline: "Red vs Blue on a 5×5 word board — watch out for the Black Kill Word!",
+    chatHint: "Team chat...",
   },
   blitz_quiz: {
     id: "blitz_quiz",
     name: "Blitz Gambit",
     badge: "🧠 Blitz Gambit",
-    badgeCount: "2+ Players",
-    minPlayers: 2,
+    badgeCount: "1+ Players",
+    minPlayers: 1,
     setupTitle: "Blitz Gambit Lobby",
     tagline: "Emoji riddles, True or False twists, and speed-streak multipliers.",
     chatHint: "Quiz banter...",
@@ -64,27 +64,6 @@ export const QUICK_PHRASES = [
 
 export const REACTION_EMOJIS = ["🔥", "😂", "👏", "❤️", "🤯", "❓"];
 
-export function makePackCode(kind, payload) {
-  const json = JSON.stringify({ v: 1, kind, data: payload });
-  const bytes = new TextEncoder().encode(json);
-  let bin = "";
-  bytes.forEach((b) => {
-    bin += String.fromCharCode(b);
-  });
-  return `FRIGA:${btoa(bin)}`;
-}
-
-export function parsePackCode(code, expectedKind) {
-  const clean = String(code || "").trim();
-  if (!clean.startsWith("FRIGA:")) return null;
-  const bin = atob(clean.slice(6).trim());
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const parsed = JSON.parse(new TextDecoder().decode(bytes));
-  if (!parsed || parsed.kind !== expectedKind || !parsed.data) return null;
-  return parsed.data;
-}
-
 export function getActiveModifiersList(gameId, settings = {}) {
   const mods = [];
   if (settings.safe_mode) mods.push("👶 Family-Safe");
@@ -94,7 +73,10 @@ export function getActiveModifiersList(gameId, settings = {}) {
     if (settings.ink_vanishing) mods.push("👻 Vanishing Ink");
     if (settings.ink_panic) mods.push("⏱️ Panic 20s");
   } else if (gameId === "hidden_mole") {
-    if (settings.mole_two_moles) mods.push("🕵️ 2 Moles (7+)");
+    const imp = Number(settings.mole_imposters ?? 1);
+    const wht = Number(settings.mole_whites ?? 1);
+    if (imp > 0) mods.push(`🕵️ ${imp} Imposter${imp > 1 ? "s" : ""}`);
+    if (wht > 0) mods.push(`⬜ ${wht} White${wht > 1 ? "s" : ""}`);
     if (Number(settings.mole_discussion_time || 0) > 0) {
       mods.push(`🗣️ ${settings.mole_discussion_time}s Debate`);
     }

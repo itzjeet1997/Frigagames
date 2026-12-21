@@ -194,19 +194,17 @@ async def run_tests() -> None:
     await c2.send_json({"type": "transfer_host", "targetId": p1_id})
     await c1.recv_state(lambda m: next(p for p in m["players"] if p["id"] == p1_id)["isHost"] is True)
 
-    await c1.send_json({"type": "load_custom_1000"})
-    st_1k = await c1.recv_state(lambda m: len(m["settings"]["custom_words"]) == 1000)
-    assert len(st_1k["settings"]["custom_words"]) == 1000
+    # Verify categorized word bank (~1,000+ words) & update draw_time (30..180s)
+    from friga.words import collect_words
+    assert len(collect_words([])) >= 900
 
     await c1.send_json({
         "type": "update_settings",
         "rounds": 1,
-        "draw_time": 30,
+        "draw_time": 90,
         "word_choices": 2,
-        "custom_words": ["rolling pin", "ice cream"],
-        "custom_only": True,
     })
-    await c1.recv_state(lambda m: m["settings"]["rounds"] == 1 and m["settings"]["custom_words"] == ["rolling pin", "ice cream"])
+    await c1.recv_state(lambda m: m["settings"]["rounds"] == 1 and m["settings"]["draw_time"] == 90)
     await c1.send_json({"type": "start_game"})
     st_choose = await c1.recv_state(lambda m: m["game"]["phase"] == "choosing")
     drawer_id = st_choose["game"]["drawerId"]
@@ -215,7 +213,7 @@ async def run_tests() -> None:
     word = choices_msg["choices"][0]
     await drawer_c.send_json({"type": "choose_word", "word": word})
     await guesser_c.recv_state(lambda m: m["game"]["phase"] == "drawing")
-    # Space-flexible guess check (e.g. "rollingpin" matches "rolling pin")
+    # Space-flexible guess check
     await guesser_c.send_json({"type": "guess_chat", "text": word.replace(" ", "")})
     guessed_ev = await c1.recv_until("player_guessed")
     assert guessed_ev["points"] > 0
@@ -283,19 +281,21 @@ async def run_tests() -> None:
 
     st_odd = await c1.recv_state(lambda m: m["gameId"] == "thats_odd" and len(m["players"]) == 2)
     assert len(st_odd["oddCategories"]) == 5
-    await c1.send_json({"type": "update_settings", "odd_rounds": 1, "odd_custom_prompts": "Custom question?", "odd_custom_only": True})
+    await c1.send_json({"type": "update_settings", "odd_rounds": 1})
     await c1.send_json({"type": "start_game"})
     st_ans = await c1.recv_state(lambda m: m["gameId"] == "thats_odd" and m["game"]["phase"] == "answering")
-    assert st_ans["game"]["prompt"] == "Custom question?"
+    assert st_ans["game"]["prompt"] != ""
     await c1.send_json({"type": "odd_submit_answer", "text": "Ice cream"})
     await c2.send_json({"type": "odd_submit_answer", "text": "icecream"})
     st_vote = await c1.recv_state(lambda m: m["game"]["phase"] == "voting")
     assert len(st_vote["game"]["cards"]) == 2
     assert all(c["isCommon"] for c in st_vote["game"]["cards"]), "Fuzzy duplicates should group as Common"
+    # Verify 2p off-topic spite flag is blocked cleanly
+    await c2.send_json({"type": "odd_flag_offtopic", "targetId": p1_id})
     await c1.send_json({"type": "odd_done_voting"})
     await c2.send_json({"type": "odd_done_voting"})
     st_rev = await c1.recv_state(lambda m: m["game"]["phase"] == "reveal")
-    assert all(c["tier"] == "common" for c in st_rev["game"]["cards"])
+    assert all(c["tier"] == "common" and c["flagCount"] == 0 for c in st_rev["game"]["cards"])
     # Explicit leave_room notifies remaining players immediately
     await c2.send_json({"type": "leave_room"})
     leave_notice = await c1.recv_until("system_notice", predicate=lambda m: "left the room" in m.get("message", ""))
@@ -304,7 +304,7 @@ async def run_tests() -> None:
     for cli in (c1, c2):
         await cli.close()
 
-    # 4. Test Hidden Mole in its own dedicated room
+    # 4. Test House of Decoy (Civilians, Imposters, Whites + elimination + 10-pt payout + host 60s close)
     c1 = await MiniWsClient.connect()
     await c1.send_json({"type": "join_room", "create": True, "name": "Alice", "avatar": "fox", "gameId": "hidden_mole"})
     j_m1 = await c1.recv_until("session_joined")
@@ -312,47 +312,99 @@ async def run_tests() -> None:
     p1_id = j_m1["playerId"]
     c2 = await MiniWsClient.connect()
     await c2.send_json({"type": "join_room", "create": False, "roomCode": mole_code, "name": "Bob", "avatar": "panda"})
-    j_m2 = await c2.recv_until("session_joined")
-    p2_id = j_m2["playerId"]
+    p2_id = (await c2.recv_until("session_joined"))["playerId"]
     c3 = await MiniWsClient.connect()
     await c3.send_json({"type": "join_room", "create": False, "roomCode": mole_code, "name": "Charlie", "avatar": "owl"})
-    j_m3 = await c3.recv_until("session_joined")
-    p3_id = j_m3["playerId"]
+    p3_id = (await c3.recv_until("session_joined"))["playerId"]
+    c4 = await MiniWsClient.connect()
+    await c4.send_json({"type": "join_room", "create": False, "roomCode": mole_code, "name": "Dana", "avatar": "dino"})
+    p4_id = (await c4.recv_until("session_joined"))["playerId"]
+    c5 = await MiniWsClient.connect()
+    await c5.send_json({"type": "join_room", "create": False, "roomCode": mole_code, "name": "Eli", "avatar": "bunny"})
+    p5_id = (await c5.recv_until("session_joined"))["playerId"]
 
-    await c1.recv_state(lambda m: m["gameId"] == "hidden_mole" and len(m["players"]) == 3)
-    await c1.send_json({"type": "update_settings", "mole_rounds": 1, "mole_discussion_time": 15, "safe_mode": True})
+    clients_by_id = {p1_id: c1, p2_id: c2, p3_id: c3, p4_id: c4, p5_id: c5}
+    await c1.recv_state(lambda m: m["gameId"] == "hidden_mole" and len(m["players"]) == 5)
+    await c1.send_json({"type": "update_settings", "mole_rounds": 1, "mole_discussion_time": 15, "mole_imposters": 1, "mole_whites": 1})
     await c1.send_json({"type": "start_game"})
-    st1_m = await c1.recv_state(lambda m: m["gameId"] == "hidden_mole" and m["game"]["phase"] == "role_reveal")
-    st2_m = await c2.recv_state(lambda m: m["gameId"] == "hidden_mole" and m["game"]["phase"] == "role_reveal")
-    st3_m = await c3.recv_state(lambda m: m["gameId"] == "hidden_mole" and m["game"]["phase"] == "role_reveal")
-    moles = [s["game"]["isMole"] for s in (st1_m, st2_m, st3_m)]
-    assert sum(1 for x in moles if x) == 1
-    for st_p in (st1_m, st2_m, st3_m):
-        if st_p["game"]["isMole"]:
-            assert st_p["game"]["decoyWord"] != "" and st_p["game"]["secretWord"] == ""
+    states_m = [await cli.recv_state(lambda m: m["gameId"] == "hidden_mole" and m["game"]["phase"] == "role_reveal") for cli in (c1, c2, c3, c4, c5)]
+    roles_seen = [s["game"]["yourRole"] for s in states_m]
+    assert roles_seen.count("civilian") == 3
+    assert roles_seen.count("imposter") == 1
+    assert roles_seen.count("white") == 1
+    for s in states_m:
+        if s["game"]["yourRole"] == "white":
+            assert s["game"]["secretWord"] == ""
         else:
-            assert st_p["game"]["secretWord"] != "" and st_p["game"]["decoyWord"] == ""
+            assert s["game"]["secretWord"] != ""
 
-    for cli in (c1, c2, c3):
+    for cli in (c1, c2, c3, c4, c5):
         await cli.send_json({"type": "mole_ready"})
-    clients_by_id = {p1_id: c1, p2_id: c2, p3_id: c3}
-    for _ in range(3):
+    for _ in range(5):
         st_clue = await c1.recv_state(lambda m: m["game"]["phase"] == "clue_turn")
         sp_id = st_clue["game"]["activeSpeakerId"]
         await clients_by_id[sp_id].send_json({"type": "mole_submit_clue", "clue": "subtle"})
     await c1.recv_state(lambda m: m["game"]["phase"] == "discussion")
-    for cli in (c1, c2):
+    for cli in (c1, c2, c3):
         await cli.send_json({"type": "mole_skip_discussion"})
     await c1.recv_state(lambda m: m["game"]["phase"] == "mole_vote")
-    # All cast votes -> verify voteMap + voteCounts exist on round_end
-    await c1.send_json({"type": "mole_cast_vote", "targetId": p2_id})
-    await c2.send_json({"type": "mole_cast_vote", "targetId": p3_id})
-    await c3.send_json({"type": "mole_cast_vote", "targetId": p1_id})
-    st_after_vote = await c1.recv_state(lambda m: m["game"]["phase"] == "round_end")
-    assert st_after_vote["game"]["secretWord"] != "" and st_after_vote["game"]["decoyWord"] != ""
-    assert len(st_after_vote["game"]["voteMap"]) == 3
-    assert len(st_after_vote["game"]["voteCounts"]) == 3
-    for cli in (c1, c2, c3):
+
+    mole_room = room_manager.get_room(mole_code)
+    assert mole_room is not None
+    civ_list = list(mole_room.game.civilian_ids)
+    imp_id = next(iter(mole_room.game.imposter_ids))
+    white_id = next(iter(mole_room.game.white_ids))
+
+    # Cycle 1: eliminate 1 Civilian -> game continues (2C vs 1I+1W, C >= I+W)
+    target_civ = civ_list[0]
+    for pid, cli in clients_by_id.items():
+        pick = civ_list[1] if pid == target_civ else target_civ
+        await cli.send_json({"type": "mole_cast_vote", "targetId": pick})
+    st_c2 = await c1.recv_state(lambda m: m["game"]["phase"] == "clue_turn" and target_civ in m["game"]["eliminatedIds"])
+
+    # Cycle 2 clues/discussion -> vote out Imposter
+    alive_ids = [pid for pid in clients_by_id if pid not in mole_room.game.eliminated_ids]
+    for idx in range(len(alive_ids)):
+        cur = st_c2 if idx == 0 else await c1.recv_state(lambda m: m["game"]["phase"] == "clue_turn")
+        await clients_by_id[cur["game"]["activeSpeakerId"]].send_json({"type": "mole_submit_clue", "clue": "vibe"})
+    await c1.recv_state(lambda m: m["game"]["phase"] == "discussion")
+    await c1.send_json({"type": "mole_skip_discussion"})
+    await c1.recv_state(lambda m: m["game"]["phase"] == "mole_vote")
+    for pid in alive_ids:
+        pick = civ_list[1] if pid == imp_id else imp_id
+        await clients_by_id[pid].send_json({"type": "mole_cast_vote", "targetId": pick})
+    st_c3 = await c1.recv_state(lambda m: m["game"]["phase"] == "clue_turn" and imp_id in m["game"]["eliminatedIds"])
+
+    # Cycle 3: catch White -> White guesses wrong -> Civilians win & ALL 3 Civilians (including target_civ eliminated in Cycle 1!) split 10 pts
+    alive_ids = [pid for pid in clients_by_id if pid not in mole_room.game.eliminated_ids]
+    for idx in range(len(alive_ids)):
+        cur = st_c3 if idx == 0 else await c1.recv_state(lambda m: m["game"]["phase"] == "clue_turn")
+        await clients_by_id[cur["game"]["activeSpeakerId"]].send_json({"type": "mole_submit_clue", "clue": "oops"})
+    await c1.recv_state(lambda m: m["game"]["phase"] == "discussion")
+    await c1.send_json({"type": "mole_skip_discussion"})
+    await c1.recv_state(lambda m: m["game"]["phase"] == "mole_vote")
+    for pid in alive_ids:
+        pick = civ_list[1] if pid == white_id else white_id
+        await clients_by_id[pid].send_json({"type": "mole_cast_vote", "targetId": pick})
+    await clients_by_id[white_id].recv_state(lambda m: m["game"]["phase"] == "mole_guess" and m["game"]["caughtWhiteId"] == white_id)
+    await clients_by_id[white_id].send_json({"type": "mole_final_guess", "guess": "definitely_wrong_word_xyz"})
+    st_end_m = await c1.recv_state(lambda m: m["game"]["phase"] == "round_end")
+    assert "Civilians win" in st_end_m["game"]["roundSummary"]
+    civ_scores = [p["roundPoints"] for p in st_end_m["players"] if p["id"] in mole_room.game.civilian_ids]
+    assert all(pts == 3.3 for pts in civ_scores), f"Expected all civilians (including eliminated) to split 10 pts (3.3), got {civ_scores}"
+
+    # Verify host disconnect timeout closes room, notifies players, and invalidates join code
+    mole_room.host_grace_seconds = 0.2
+    await c1.close()
+    kicked_msg = await c2.recv_until("kicked", timeout=3.0)
+    assert "did not return" in kicked_msg["reason"]
+    assert room_manager.get_room(mole_code) is None
+    late_join = await MiniWsClient.connect()
+    await late_join.send_json({"type": "join_room", "create": False, "roomCode": mole_code, "name": "Late", "avatar": "cat"})
+    err_join = await late_join.recv_until("join_error")
+    assert "doesn't exist" in err_join["message"]
+    await late_join.close()
+    for cli in (c2, c3, c4, c5):
         await cli.close()
 
     # 5. Test Signal Grid in its own dedicated room (4 players Squad vs Squad)
@@ -362,13 +414,13 @@ async def run_tests() -> None:
     grid_code = j_g1["roomCode"]
     c2 = await MiniWsClient.connect()
     await c2.send_json({"type": "join_room", "create": False, "roomCode": grid_code, "name": "Bob", "avatar": "panda"})
-    await c2.recv_until("session_joined")
+    j_g2 = await c2.recv_until("session_joined")
     c3 = await MiniWsClient.connect()
     await c3.send_json({"type": "join_room", "create": False, "roomCode": grid_code, "name": "Charlie", "avatar": "owl"})
-    await c3.recv_until("session_joined")
+    j_g3 = await c3.recv_until("session_joined")
     c4 = await MiniWsClient.connect()
     await c4.send_json({"type": "join_room", "create": False, "roomCode": grid_code, "name": "Dana", "avatar": "dino"})
-    await c4.recv_until("session_joined")
+    j_g4 = await c4.recv_until("session_joined")
 
     st_pre = await c1.recv_state(lambda m: m["gameId"] == "signal_grid" and len(m["players"]) == 4)
     p1_team_before = st_pre["game"]["teams"][j_g1["playerId"]]
@@ -380,6 +432,29 @@ async def run_tests() -> None:
     st_grid = await c1.recv_state(lambda m: m["gameId"] == "signal_grid" and m["game"]["phase"] == "playing")
     assert len(st_grid["game"]["tiles"]) == 25
     assert st_grid["game"]["coopMode"] is False
+
+    # Verify substring clue block + non-host Lead promotion on disconnect + BLITZ_QUIZ_DECK size
+    grid_room = room_manager.get_room(grid_code)
+    assert grid_room is not None
+    active_t = grid_room.game.active_team
+    active_lead_id = next(pid for pid, r in grid_room.game.roles.items() if r == "lead" and grid_room.game.teams.get(pid) == active_t)
+    sample_board_word = next(w["word"] for w in grid_room.game.board if len(w["word"]) >= 4)
+    await grid_room.game.handle_message(grid_room.players[active_lead_id], "grid_give_clue", {"word": sample_board_word + "S", "count": 1})
+    assert grid_room.game.subphase == "clue", "Plural/substring of board word must be rejected"
+
+    grid_clients = {j_g1["playerId"]: c1, j_g2["playerId"]: c2, j_g3["playerId"]: c3, j_g4["playerId"]: c4}
+    non_host_lead_id = next(pid for pid, r in grid_room.game.roles.items() if r == "lead" and pid != j_g1["playerId"])
+    non_host_team = grid_room.game.teams[non_host_lead_id]
+    await grid_clients[non_host_lead_id].send_json({"type": "leave_room"})
+    st_promoted = await c1.recv_state(
+        lambda m: any(
+            pid != non_host_lead_id and m["game"]["teams"].get(pid) == non_host_team and role == "lead"
+            for pid, role in m["game"]["roles"].items()
+        )
+    )
+    assert st_promoted is not None
+    from friga.words import BLITZ_QUIZ_DECK
+    assert len(BLITZ_QUIZ_DECK) >= 90
 
     for cli in (c1, c2, c3, c4):
         await cli.close()

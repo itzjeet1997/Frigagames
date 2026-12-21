@@ -3,25 +3,12 @@ import { CANVAS_H, CANVAS_W, renderActionsToCanvas } from "./canvas.js";
 
 const openAccordions = new Set(["ink_packs", "odd_cats"]);
 
-function makePackCode(prefix, payload) {
-  const json = JSON.stringify({ v: 1, kind: prefix, data: payload });
-  const bytes = new TextEncoder().encode(json);
-  let bin = "";
-  bytes.forEach((b) => {
-    bin += String.fromCharCode(b);
-  });
-  return `FRIGA:${btoa(bin)}`;
-}
-
-function parsePackCode(code, expectedKind) {
-  const clean = String(code || "").trim();
-  if (!clean.startsWith("FRIGA:")) return null;
-  const bin = atob(clean.slice(6).trim());
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const parsed = JSON.parse(new TextDecoder().decode(bytes));
-  if (!parsed || parsed.kind !== expectedKind || !parsed.data) return null;
-  return parsed.data;
+function formatDrawTime(sec) {
+  const s = Number(sec || 0);
+  if (s < 60) return `${s}sec`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `${m}min ${rem}sec` : `${m}min`;
 }
 
 export function getActiveModifiersList(state) {
@@ -35,7 +22,10 @@ export function getActiveModifiersList(state) {
     if (s.ink_vanishing) mods.push("👻 Vanishing Ink");
     if (s.ink_panic) mods.push("⏱️ Panic 20s");
   } else if (gid === "hidden_mole") {
-    if (s.mole_two_moles) mods.push("🕵️ 2 Moles (7+)");
+    const imp = Number(s.mole_imposters ?? 1);
+    const wht = Number(s.mole_whites ?? 1);
+    if (imp > 0) mods.push(`🕵️ ${imp} Imposter${imp > 1 ? "s" : ""}`);
+    if (wht > 0) mods.push(`⬜ ${wht} White${wht > 1 ? "s" : ""}`);
     if (Number(s.mole_discussion_time || 0) > 0) mods.push(`🗣️ ${s.mole_discussion_time}s Debate`);
   } else if (gid === "signal_grid") {
     if (Number(s.grid_turn_time || 0) > 0) mods.push(`⏱️ ${s.grid_turn_time}s Turn`);
@@ -92,7 +82,7 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
       makeSelectRow("Rounds", [2, 3, 5, 7, 10], s.rounds, (v) => `${v} rounds`, isHost, (v) => sendSettingsUpdate({ rounds: v }))
     );
     gridOpts.appendChild(
-      makeSelectRow("Draw Time", [30, 45, 60, 80, 100, 120], s.draw_time, (v) => `${v} sec`, isHost, (v) => sendSettingsUpdate({ draw_time: v }))
+      makeSelectRow("Draw Time", [30, 45, 60, 90, 120, 150, 180], s.draw_time ?? 90, formatDrawTime, isHost, (v) => sendSettingsUpdate({ draw_time: v }))
     );
     gridOpts.appendChild(
       makeSelectRow("Word Choices", [2, 3, 4, 5], s.word_choices, (v) => `${v} words`, isHost, (v) => sendSettingsUpdate({ word_choices: v }))
@@ -140,44 +130,6 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
     container.appendChild(
       makeAccordion("ink_packs", `🎨 Word Packs (${active.size} selected)`, grid, true)
     );
-
-    // Custom Words (Collapsible)
-    const customBlock = el("div", "setting-block");
-    const labelRow = el("div", "setting-label-row");
-    labelRow.appendChild(el("span", "hint-sub", "Comma-separated custom words"));
-    const toggleLbl = el("label", "toggle-inline");
-    const chk = document.createElement("input");
-    chk.type = "checkbox";
-    chk.checked = Boolean(s.custom_only);
-    chk.disabled = !isHost;
-    chk.addEventListener("change", () => sendSettingsUpdate({ custom_only: chk.checked }));
-    toggleLbl.append(chk, el("span", "", "Custom only"));
-    labelRow.appendChild(toggleLbl);
-
-    const ta = document.createElement("textarea");
-    ta.rows = 2;
-    ta.placeholder = "e.g. midnight ramen, Rahul's haircut, Goa trip...";
-    ta.value = (s.custom_words || []).join(", ");
-    ta.disabled = !isHost;
-    let timer = null;
-    ta.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => sendSettingsUpdate({ custom_words: ta.value }), 350);
-    });
-    const shareRow = makePackShareRow("ink", () => ({ words: s.custom_words || [] }), (data) => {
-      if (Array.isArray(data.words)) sendSettingsUpdate({ custom_words: data.words.join(", ") });
-    }, isHost);
-    if (isHost) {
-      const load1kBtn = el("button", "btn btn-glass btn-xs", "📥 Load 1,000 Words");
-      load1kBtn.type = "button";
-      load1kBtn.addEventListener("click", () => sendWs({ type: "load_custom_1000" }));
-      shareRow.appendChild(load1kBtn);
-    }
-    customBlock.append(labelRow, ta, shareRow);
-    const customCount = (s.custom_words || []).length;
-    container.appendChild(
-      makeAccordion("ink_custom", `✍️ Custom Words & Pack Share${customCount ? ` (${customCount})` : ""}`, customBlock, customCount > 0)
-    );
     return;
   }
 
@@ -213,36 +165,6 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
       makeAccordion("odd_cats", `📂 Question Categories (${active.size}/5 active)`, grid, true)
     );
 
-    const customOdd = el("div", "setting-block");
-    const labelRow = el("div", "setting-label-row");
-    labelRow.appendChild(el("span", "hint-sub", "One custom prompt per line"));
-    const toggleLbl = el("label", "toggle-inline");
-    const chk = document.createElement("input");
-    chk.type = "checkbox";
-    chk.checked = Boolean(s.odd_custom_only);
-    chk.disabled = !isHost;
-    chk.addEventListener("change", () => sendSettingsUpdate({ odd_custom_only: chk.checked }));
-    toggleLbl.append(chk, el("span", "", "Custom only"));
-    labelRow.appendChild(toggleLbl);
-
-    const ta = document.createElement("textarea");
-    ta.rows = 2;
-    ta.placeholder = "Name something Arjun would accidentally leave in an Uber...";
-    ta.value = (s.odd_custom_prompts || []).join("\n");
-    ta.disabled = !isHost;
-    let timer = null;
-    ta.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => sendSettingsUpdate({ odd_custom_prompts: ta.value }), 400);
-    });
-    customOdd.append(labelRow, ta, makePackShareRow("odd", () => ({ prompts: s.odd_custom_prompts || [] }), (data) => {
-      if (Array.isArray(data.prompts)) sendSettingsUpdate({ odd_custom_prompts: data.prompts.join("\n") });
-    }, isHost));
-    const pCount = (s.odd_custom_prompts || []).length;
-    container.appendChild(
-      makeAccordion("odd_custom", `✍️ Custom Prompts & Pack Share${pCount ? ` (${pCount})` : ""}`, customOdd, pCount > 0)
-    );
-
     const oddMods = el("div", "packs-grid");
     oddMods.appendChild(
       makeToggleChip("👶 Family-Safe Filter", Boolean(s.safe_mode), isHost, (val) => sendSettingsUpdate({ safe_mode: val }))
@@ -267,6 +189,12 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
   if (gid === "hidden_mole") {
     const gridOpts = el("div", "settings-compact-grid");
     gridOpts.appendChild(
+      makeSelectRow("Imposters", [1, 2, 3], s.mole_imposters ?? 1, (v) => `${v} Imposter${v > 1 ? "s" : ""}`, isHost, (v) => sendSettingsUpdate({ mole_imposters: v }))
+    );
+    gridOpts.appendChild(
+      makeSelectRow("Whites (No Word)", [0, 1, 2], s.mole_whites ?? 1, (v) => `${v} White${v === 1 ? "" : "s"}`, isHost, (v) => sendSettingsUpdate({ mole_whites: v }))
+    );
+    gridOpts.appendChild(
       makeSelectRow("Rounds", [1, 3, 5], s.mole_rounds, (v) => `${v} rounds`, isHost, (v) => sendSettingsUpdate({ mole_rounds: v }))
     );
     gridOpts.appendChild(
@@ -279,9 +207,6 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
 
     const modGrid = el("div", "packs-grid");
     modGrid.appendChild(
-      makeToggleChip("🕵️ Double Decoys (7+ players)", Boolean(s.mole_two_moles), isHost, (val) => sendSettingsUpdate({ mole_two_moles: val }))
-    );
-    modGrid.appendChild(
       makeToggleChip("👶 Family-Safe Filter", Boolean(s.safe_mode), isHost, (val) => sendSettingsUpdate({ safe_mode: val }))
     );
     container.appendChild(modGrid);
@@ -291,9 +216,10 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
         "mole_rules",
         "📖 How House of Decoy Works",
         makeRuleBox("", [
-          "Everyone receives the Category + Secret Word — except the Decoy.",
-          "Take turns giving 1 subtle clue, then debate face-to-face before accusing.",
-          "Vote out the Decoy! If caught, the Decoy gets one last guess at the word to steal points.",
+          "Classic Bank (1,000 Word Pairs): Civilians get the Secret Word, Imposters get a similar word, Whites get NO word.",
+          "Imposters + Whites are always fewer than Civilians.",
+          "Catch all Imposters & Whites -> Civilians split 10 pts (even eliminated ones!).",
+          "Caught White can guess Civilians' word for +10 pts!",
         ])
       )
     );
@@ -357,17 +283,16 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
 
     if (connectedCount < 4) {
       container.appendChild(
-        makeRuleBox("Co-op Squad Mode (2–3 Players)", [
-          "With 2–3 friends, Blind Matrix automatically plays in Co-op Squad mode!",
-          "1 Signal Lead gives 1-word clues so Operatives uncover 9 tiles in 7 turns without hitting the Hazard tile.",
-          "With 4+ players, it switches to Crimson Squad vs Azure Squad!",
+        makeRuleBox("Co-op Mode (2–3 Players)", [
+          "With 2–3 friends, Blind Matrix plays in Co-op mode!",
+          "With 4+ players, it switches to Red Team vs Blue Team (Yellow = Common Word, Black = Kill Word)!",
         ])
       );
     } else {
       const squadBox = el("div", "squad-setup-grid");
       ["red", "blue"].forEach((teamId) => {
         const card = el("div", `squad-card squad-${teamId}`);
-        const title = teamId === "red" ? "🔴 Crimson Squad" : "🔵 Azure Squad";
+        const title = teamId === "red" ? "🔴 Red Team" : "🔵 Blue Team";
         card.appendChild(el("h4", "", title));
         const list = el("div", "squad-members");
         state.players.filter((p) => (teams[p.id] || "red") === teamId).forEach((p) => {
@@ -621,6 +546,12 @@ export function renderHiddenMoleStage(container, state, sendWs) {
   container.innerHTML = "";
   const g = state.game;
 
+  const isWhiteRole = (g.yourRole || "civilian") === "white";
+  const isImpRole = (g.yourRole || "civilian") === "imposter";
+  const eliminatedSet = new Set(g.eliminatedIds || []);
+  const alivePlayers = state.players.filter((p) => p.connected && !p.isAudience && !eliminatedSet.has(p.id));
+  const isElim = Boolean(g.isEliminated);
+
   if (state.isSpectator || state.isAudience) {
     const tvCard = el("div", "glass-card mole-secret-bar");
     const info = el("div", "mole-secret-info");
@@ -630,33 +561,29 @@ export function renderHiddenMoleStage(container, state, sendWs) {
         "div",
         "mole-secret-main",
         g.phase === "round_end"
-          ? `🔑 Secret Word: ${g.secretWord}`
+          ? `🔑 Civilian Word: ${g.secretWord}`
           : state.isAudience
-            ? "🎟️ Audience Watch — Vote during Accusation!"
-            : "📺 TV Display — Secret roles are on players' phones"
+            ? "🎟️ Audience Watch — Listen to clues!"
+            : "📺 TV Display — Secret roles & words are on players' phones"
       )
     );
     tvCard.appendChild(info);
     container.appendChild(tvCard);
   } else {
-    const roleCard = el("div", `glass-card mole-secret-bar${g.isMole && !molePrivacyHidden ? " is-mole" : ""}`);
+    const roleCard = el("div", `glass-card mole-secret-bar${(isImpRole || isWhiteRole) && !molePrivacyHidden ? " is-mole" : ""}`);
     const roleLeft = el("div", "mole-secret-info");
-    roleLeft.appendChild(el("span", "category-pill", `📂 Category: ${g.category || "—"}`));
+    roleLeft.appendChild(el("span", "category-pill", `📂 ${g.category || "—"}${isElim ? " • 👻 Eliminated" : ""}`));
 
     if (molePrivacyHidden) {
       roleLeft.appendChild(el("div", "mole-secret-main", "🙈 Secret Hidden (Tap Eye to Peek)"));
     } else if (g.phase === "round_end") {
-      roleLeft.appendChild(el("div", "mole-secret-main", `Secret Word: ${g.secretWord}`));
-    } else if (g.isMole) {
-      roleLeft.appendChild(
-        el(
-          "div",
-          "mole-secret-main",
-          g.decoyWord ? `🕵️ YOU ARE THE DECOY — Cover Word: ${g.decoyWord}` : "🕵️ YOU ARE THE DECOY — Blend into the house!"
-        )
-      );
+      roleLeft.appendChild(el("div", "mole-secret-main", `Civilian Word: ${g.secretWord}`));
+    } else if (isWhiteRole) {
+      roleLeft.appendChild(el("div", "mole-secret-main", "⬜ WHITE — You have NO word! Blend in."));
+    } else if (isImpRole) {
+      roleLeft.appendChild(el("div", "mole-secret-main", `🕵️ IMPOSTER — Similar Word: ${g.secretWord}`));
     } else {
-      roleLeft.appendChild(el("div", "mole-secret-main", `🔑 Secret Word: ${g.secretWord}`));
+      roleLeft.appendChild(el("div", "mole-secret-main", `🏡 CIVILIAN — Secret Word: ${g.secretWord}`));
     }
 
     const eyeBtn = el("button", "btn btn-glass btn-sm", molePrivacyHidden ? "👁️ Peek" : "🙈 Hide");
@@ -677,7 +604,7 @@ export function renderHiddenMoleStage(container, state, sendWs) {
       const readyBtn = el(
         "button",
         `btn btn-lg ${g.youReady ? "btn-glass" : "btn-primary"}`,
-        g.youReady ? `✅ Ready (${g.readyCount}/${state.players.filter((p) => p.connected).length})` : "I'm Ready! 👍"
+        g.youReady ? `✅ Ready (${g.readyCount}/${alivePlayers.length})` : "I'm Ready! 👍"
       );
       readyBtn.type = "button";
       readyBtn.disabled = Boolean(g.youReady);
@@ -690,7 +617,7 @@ export function renderHiddenMoleStage(container, state, sendWs) {
 
   if ((g.clues || []).length > 0 || g.phase === "clue_turn") {
     const clueBoard = el("div", "glass-card mole-clue-board");
-    clueBoard.appendChild(el("h3", "", "Clue Trail"));
+    clueBoard.appendChild(el("h3", "", `Clue Trail (Cycle ${g.cycle || 1})`));
     const list = el("div", "mole-clue-list");
     (g.clues || []).forEach((c) => {
       const item = el("div", "mole-clue-pill");
@@ -709,13 +636,13 @@ export function renderHiddenMoleStage(container, state, sendWs) {
   if (g.phase === "clue_turn") {
     const speaker = state.players.find((p) => p.id === g.activeSpeakerId);
     const box = el("div", "glass-card center-stage-box");
-    if (!state.isSpectator && !state.isAudience && g.activeSpeakerId === state.youId) {
+    if (!state.isSpectator && !state.isAudience && !isElim && g.activeSpeakerId === state.youId) {
       box.appendChild(el("h3", "", "🎤 Your Turn! Give a subtle clue"));
       const form = el("form", "odd-form");
       const inp = document.createElement("input");
       inp.type = "text";
       inp.maxLength = 32;
-      inp.placeholder = g.isMole ? "Bluff smoothly (1–2 words)..." : "Hint without spoiling...";
+      inp.placeholder = isImpRole || isWhiteRole ? "Bluff smoothly (1–2 words)..." : "Hint without spoiling...";
       const btn = el("button", "btn btn-primary", "Drop Clue");
       btn.type = "submit";
       form.append(inp, btn);
@@ -736,7 +663,7 @@ export function renderHiddenMoleStage(container, state, sendWs) {
     box.appendChild(el("div", "status-hero-icon", "🗣️"));
     box.appendChild(el("h3", "", "Debate Time! Interrogate the Suspects"));
     box.appendChild(el("p", "hint-sub", "Discuss the Clue Trail face-to-face. Voting unlocks when the timer hits zero or players vote ready."));
-    if (!state.isSpectator && !state.isAudience) {
+    if (!state.isSpectator && !state.isAudience && !isElim) {
       const btn = el("button", "btn btn-primary", `Ready to Vote (${g.discussionReady || 0}) →`);
       btn.type = "button";
       btn.addEventListener("click", () => sendWs({ type: "mole_skip_discussion" }));
@@ -748,11 +675,11 @@ export function renderHiddenMoleStage(container, state, sendWs) {
 
   if (g.phase === "mole_vote") {
     const box = el("div", "glass-card center-stage-box");
-    box.appendChild(el("h3", "", "🕵️ Who is the Decoy?"));
-    box.appendChild(el("p", "hint-sub", `Debate out loud & tap your suspect (${g.voteCount} voted)`));
-    if (!state.isSpectator) {
+    box.appendChild(el("h3", "", "🕵️ Vote Out a Suspect!"));
+    box.appendChild(el("p", "hint-sub", `${g.voteCount}/${alivePlayers.length} voted`));
+    if (!state.isSpectator && !isElim) {
       const grid = el("div", "mole-vote-grid");
-      state.players.filter((p) => p.connected && p.id !== state.youId).forEach((p) => {
+      alivePlayers.filter((p) => p.id !== state.youId).forEach((p) => {
         const btn = el("button", `mole-vote-card${g.yourVote === p.id ? " selected" : ""}`);
         btn.type = "button";
         const av = el("div", "vote-critter");
@@ -768,15 +695,15 @@ export function renderHiddenMoleStage(container, state, sendWs) {
   }
 
   if (g.phase === "mole_guess") {
-    const caught = state.players.find((p) => p.id === g.caughtMoleId);
+    const caught = state.players.find((p) => p.id === g.caughtWhiteId);
     const box = el("div", "glass-card center-stage-box");
-    if (!state.isSpectator && g.caughtMoleId === state.youId) {
-      box.appendChild(el("h3", "", "🚨 You were caught! Last chance to steal +250!"));
-      box.appendChild(el("p", "hint-sub", `Guess the Citizens' secret word in Category "${g.category}":`));
+    if (!state.isSpectator && g.caughtWhiteId === state.youId) {
+      box.appendChild(el("h3", "", "⬜ Caught! Guess Civilians' secret word for +10 pts!"));
+      box.appendChild(el("p", "hint-sub", `Category: "${g.category}":`));
       const form = el("form", "odd-form");
       const inp = document.createElement("input");
       inp.type = "text";
-      inp.placeholder = "Type the secret word...";
+      inp.placeholder = "Type Civilians' secret word...";
       const btn = el("button", "btn btn-primary", "Final Guess!");
       btn.type = "submit";
       form.append(inp, btn);
@@ -786,60 +713,26 @@ export function renderHiddenMoleStage(container, state, sendWs) {
       });
       box.appendChild(form);
     } else {
-      box.appendChild(el("h3", "", `🎯 ${caught ? caught.name : "The Mole"} was caught!`));
-      box.appendChild(el("p", "hint-sub", "Waiting to see if they can guess the secret word..."));
+      box.appendChild(el("h3", "", `⬜ ${caught ? caught.name : "White"} was caught!`));
+      box.appendChild(el("p", "hint-sub", "Waiting to see if they can guess Civilians' secret word..."));
     }
     container.appendChild(box);
     return;
   }
 
   if (g.phase === "round_end") {
-    const moles = (g.moleIds || []).map((id) => state.players.find((p) => p.id === id)?.name).filter(Boolean);
     const summaryText = g.roundSummary || "Round Complete";
-    const moleCaught = summaryText.includes("caught") && !summaryText.includes("stole");
-
-    const dram = el("div", `glass-card mole-dramatic-banner ${moleCaught ? "caught" : "escaped"}`);
-    dram.appendChild(el("div", "dram-kicker", moleCaught ? "🚨 SUSPECT EJECTED" : "🕵️ MOLE SLIPPED AWAY"));
+    const dram = el("div", "glass-card mole-dramatic-banner caught");
+    dram.appendChild(el("div", "dram-kicker", "HOUSE OF DECOY RESULTS"));
     dram.appendChild(el("h2", "", summaryText));
     dram.appendChild(
       el(
         "p",
         "",
-        `Decoy: ${moles.join(", ") || "—"} • Secret Word: "${g.secretWord}"${g.decoyWord ? ` • Cover Word: "${g.decoyWord}"` : ""}`
+        `Civilian Word: "${g.secretWord}"${g.decoyWord ? ` • Imposter Word: "${g.decoyWord}"` : ""}`
       )
     );
     container.appendChild(dram);
-
-    if ((g.voteCounts || []).length > 0) {
-      const totalV = Math.max(1, (g.voteCounts || []).reduce((acc, v) => acc + v.votes, 0));
-      const chart = el("div", "glass-card vote-chart-card");
-      chart.appendChild(el("h4", "vote-chart-title", "📊 Suspicion Vote Tally"));
-      g.voteCounts.forEach((vc) => {
-        const pct = Math.round((vc.votes / totalV) * 100);
-        const row = el("div", "vote-bar-row");
-        const lbl = el("span", "vote-bar-label", `${vc.name}${vc.isMole ? " 🕵️" : ""}`);
-        const track = el("div", "vote-bar-track");
-        const fill = el("div", `vote-bar-fill${vc.isMole ? " mole" : ""}`);
-        fill.style.width = `${Math.max(5, pct)}%`;
-        track.appendChild(fill);
-        row.append(lbl, track, el("span", "vote-bar-count", `${vc.votes} vote${vc.votes === 1 ? "" : "s"}`));
-        chart.appendChild(row);
-      });
-      container.appendChild(chart);
-    }
-
-    if ((g.voteMap || []).length > 0) {
-      const box = el("div", "glass-card center-stage-box");
-      box.appendChild(el("div", "hint-sub", "Who Voted For Whom:"));
-      const mapList = el("div", "mole-clue-list");
-      g.voteMap.forEach((v) => {
-        const pill = el("div", `mole-clue-pill${v.caughtMole ? " caught-hit" : ""}`);
-        pill.textContent = `${v.voterName} → ${v.targetName} ${v.caughtMole ? "🎯" : "❌"}`;
-        mapList.appendChild(pill);
-      });
-      box.appendChild(mapList);
-      container.appendChild(box);
-    }
   }
 }
 
@@ -1034,9 +927,9 @@ export function renderSignalGridStage(container, state, sendWs) {
 
   const top = el("div", "glass-card grid-status-bar");
   const scorePills = el("div", "grid-score-pills");
-  scorePills.appendChild(el("span", "squad-pill red", `🔴 Crimson: ${g.redRemaining} left`));
+  scorePills.appendChild(el("span", "squad-pill red", `🔴 Red: ${g.redRemaining} left`));
   if (!g.coopMode) {
-    scorePills.appendChild(el("span", "squad-pill blue", `🔵 Azure: ${g.blueRemaining} left`));
+    scorePills.appendChild(el("span", "squad-pill blue", `🔵 Blue: ${g.blueRemaining} left`));
   } else {
     scorePills.appendChild(el("span", "squad-pill neutral", `⏳ Co-op Turns: ${g.coopTurnsLeft}`));
   }
@@ -1096,7 +989,7 @@ export function renderSignalGridStage(container, state, sendWs) {
       clueBar.appendChild(form);
     } else {
       clueBar.appendChild(
-        el("div", "grid-waiting-msg", `${g.activeTeam === "red" ? "🔴 Crimson" : "🔵 Azure"} Signal Lead is thinking of a clue...`)
+        el("div", "grid-waiting-msg", `${g.activeTeam === "red" ? "🔴 Red" : "🔵 Blue"} Signal Lead is thinking of a clue...`)
       );
     }
   } else if (g.currentClue) {

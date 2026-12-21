@@ -118,37 +118,22 @@ class ThatsOddGame(GamePlugin):
         await self.room.broadcast_state()
 
     def _pick_prompt(self) -> None:
-        custom_prompts = [
-            str(p).strip()
-            for p in self.room.settings.get("odd_custom_prompts", [])
-            if str(p).strip()
-        ]
-        custom_only = bool(self.room.settings.get("odd_custom_only", False))
-
         candidates: List[tuple] = []
-        for cp in custom_prompts:
-            if cp not in self.used_prompts:
-                candidates.append(("custom", "Inside Jokes", "✨", cp))
-
-        if not (custom_only and custom_prompts):
-            active_cats = self.room.settings.get("odd_categories") or list(THATS_ODD_CATEGORIES.keys())
-            valid_cats = [c for c in active_cats if c in THATS_ODD_CATEGORIES]
-            if not valid_cats:
-                valid_cats = list(THATS_ODD_CATEGORIES.keys())
-            for cid in valid_cats:
-                cat = THATS_ODD_CATEGORIES[cid]
-                for prompt in cat["prompts"]:  # type: ignore[index]
-                    if str(prompt) not in self.used_prompts:
-                        candidates.append((cid, str(cat["label"]), str(cat["emoji"]), str(prompt)))
+        active_cats = self.room.settings.get("odd_categories") or list(THATS_ODD_CATEGORIES.keys())
+        valid_cats = [c for c in active_cats if c in THATS_ODD_CATEGORIES]
+        if not valid_cats:
+            valid_cats = list(THATS_ODD_CATEGORIES.keys())
+        for cid in valid_cats:
+            cat = THATS_ODD_CATEGORIES[cid]
+            for prompt in cat["prompts"]:  # type: ignore[index]
+                if str(prompt) not in self.used_prompts:
+                    candidates.append((cid, str(cat["label"]), str(cat["emoji"]), str(prompt)))
 
         if not candidates:
             self.used_prompts.clear()
-            if custom_only and custom_prompts:
-                candidates = [("custom", "Inside Jokes", "✨", cp) for cp in custom_prompts]
-            else:
-                for cid, cat in THATS_ODD_CATEGORIES.items():
-                    for prompt in cat["prompts"]:  # type: ignore[index]
-                        candidates.append((cid, str(cat["label"]), str(cat["emoji"]), str(prompt)))
+            for cid, cat in THATS_ODD_CATEGORIES.items():
+                for prompt in cat["prompts"]:  # type: ignore[index]
+                    candidates.append((cid, str(cat["label"]), str(cat["emoji"]), str(prompt)))
 
         cid, label, emoji, prompt = random.choice(candidates)
         self.used_prompts.add(prompt)
@@ -176,6 +161,8 @@ class ThatsOddGame(GamePlugin):
         await self.room.broadcast_state()
 
     async def _begin_voting(self) -> None:
+        if self.phase != "answering":
+            return
         if not self.answers:
             await self.room.broadcast({
                 "type": "system_notice",
@@ -200,11 +187,13 @@ class ThatsOddGame(GamePlugin):
         await self.room.broadcast_state()
 
     async def _reveal_round(self) -> None:
+        if self.phase != "voting":
+            return
         self.phase = "reveal"
         self.phase_end_ts = time.monotonic() + REVEAL_DURATION
 
-        connected_count = max(2, len(self.room.connected_players()))
-        offtopic_threshold = max(1, math.ceil((connected_count - 1) / 2))
+        connected_count = len(self.room.connected_players())
+        offtopic_threshold = max(2, math.ceil(connected_count / 2)) if connected_count >= 3 else 999
 
         vote_tally: Dict[str, int] = {}
         for target_id in self.odd_votes.values():
@@ -271,28 +260,7 @@ class ThatsOddGame(GamePlugin):
         return awards
 
     async def _finish_match(self) -> None:
-        await self.cleanup()
-        self.phase = "podium"
-        self.room.paused = False
-        rankings = [
-            {
-                "id": p.id,
-                "name": p.name,
-                "avatar": p.avatar,
-                "color": p.color,
-                "score": p.score,
-            }
-            for p in sorted(self.room.connected_players(), key=lambda x: x.score, reverse=True)
-        ]
-        self.room.record_match_results(rankings)
-        await self.room.broadcast({
-            "type": "match_finished",
-            "gameId": self.game_id,
-            "rankings": rankings,
-            "gallery": [],
-            "awards": self._compute_awards(),
-        })
-        await self.room.broadcast_state()
+        await self.finish_with_podium(self._compute_awards())
 
     async def _ticker_loop(self) -> None:
         try:
@@ -338,9 +306,10 @@ class ThatsOddGame(GamePlugin):
                 "tier": "pending",
             }
             player.guessed = True
-            await self.room.broadcast_state()
             if all(p.id in self.answers for p in self.room.connected_players()):
                 await self._begin_voting()
+            else:
+                await self.room.broadcast_state()
             return
 
         if msg_type == "odd_vote" and self.phase == "voting":
@@ -348,11 +317,15 @@ class ThatsOddGame(GamePlugin):
             if target_id in self.answers and target_id != player.id:
                 self.odd_votes[player.id] = target_id
                 self.voters_done.add(player.id)
-                await self.room.broadcast_state()
-                await self._check_all_voted()
+                if all(p.id in self.voters_done for p in self.room.connected_players()):
+                    await self._reveal_round()
+                else:
+                    await self.room.broadcast_state()
             return
 
         if msg_type == "odd_flag_offtopic" and self.phase == "voting":
+            if len(self.room.connected_players()) < 3:
+                return
             target_id = str(payload.get("targetId", ""))
             if target_id in self.answers and target_id != player.id:
                 bucket = self.offtopic_flags.setdefault(target_id, set())
@@ -367,21 +340,14 @@ class ThatsOddGame(GamePlugin):
 
         if msg_type == "odd_done_voting" and self.phase == "voting":
             self.voters_done.add(player.id)
-            await self.room.broadcast_state()
-            await self._check_all_voted()
+            if all(p.id in self.voters_done for p in self.room.connected_players()):
+                await self._reveal_round()
+            else:
+                await self.room.broadcast_state()
             return
 
         if msg_type == "guess_chat":
-            text = filter_family_text(str(payload.get("text", "")).strip()[:120], safe)
-            if text:
-                await self.room.broadcast({
-                    "type": "chat_message",
-                    "playerId": player.id,
-                    "playerName": player.name,
-                    "avatar": player.avatar,
-                    "text": text,
-                    "kind": "normal",
-                })
+            await self.emit_chat(player, payload.get("text", ""))
             return
 
         if msg_type == "play_again" and player.is_host and self.phase == "podium":
@@ -394,27 +360,18 @@ class ThatsOddGame(GamePlugin):
 
     async def on_player_join(self, player: "Player", is_reconnect: bool) -> None:
         if self.phase == "podium":
-            rankings = [
-                {
-                    "id": p.id,
-                    "name": p.name,
-                    "avatar": p.avatar,
-                    "color": p.color,
-                    "score": p.score,
-                }
-                for p in sorted(self.room.players.values(), key=lambda x: x.score, reverse=True)
-            ]
-            await self.room.send_to(player.id, {
-                "type": "match_finished",
-                "gameId": self.game_id,
-                "rankings": rankings,
-                "gallery": [],
-                "awards": self._compute_awards(),
-            })
+            await self.send_podium_to_player(player, self._compute_awards())
 
     async def on_player_leave(self, player: "Player") -> None:
-        if self.phase in ("answering", "voting", "reveal") and len(self.room.connected_players()) < 2:
-            await self.reset_to_lobby()
+        if self.phase in ("answering", "voting", "reveal"):
+            connected = self.room.connected_players()
+            if len(connected) < 2:
+                await self.reset_to_lobby()
+                return
+            if self.phase == "answering" and all(p.id in self.answers for p in connected):
+                await self._begin_voting()
+            elif self.phase == "voting" and all(p.id in self.voters_done for p in connected):
+                await self._reveal_round()
 
     def get_public_state(self, viewer: "Player") -> Dict[str, Any]:
         cards = []

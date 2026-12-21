@@ -1,12 +1,19 @@
-"""Abstract base contract for pluggable Friga party games."""
+"""Abstract base contract & shared helpers for pluggable Friga party games."""
 
 import math
 import time
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Dict
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
+
+from friga.words import filter_family_text
 
 if TYPE_CHECKING:
     from friga.room_manager import Player, Room
+
+
+def _clean_score(val: float) -> Any:
+    r = round(float(val), 1)
+    return int(r) if r.is_integer() else r
 
 
 class GamePlugin(ABC):
@@ -47,6 +54,81 @@ class GamePlugin(ABC):
         else:
             self.phase_end_ts += seconds
         return True
+
+    def build_rankings(self) -> List[Dict[str, Any]]:
+        """Build sorted leaderboard payload across connected players."""
+        return [
+            {
+                "id": p.id,
+                "name": p.name,
+                "avatar": p.avatar,
+                "color": p.color,
+                "score": _clean_score(p.score),
+            }
+            for p in sorted(self.room.connected_players(), key=lambda x: x.score, reverse=True)
+        ]
+
+    async def emit_chat(
+        self,
+        player: "Player",
+        raw_text: Any,
+        secret_words: Iterable[str] = (),
+        kind: str = "normal",
+    ) -> None:
+        """Broadcast family-filtered chat while masking any active secret words."""
+        safe = bool(self.room.settings.get("safe_mode", False))
+        text = filter_family_text(str(raw_text or "").strip()[:120], safe)
+        if not text:
+            return
+        lower_text = text.lower()
+        for sw in secret_words:
+            clean_sw = str(sw or "").strip().lower()
+            if clean_sw and clean_sw in lower_text:
+                text = "🤫 [word hidden]"
+                break
+        await self.room.broadcast({
+            "type": "chat_message",
+            "playerId": player.id,
+            "playerName": player.name,
+            "avatar": player.avatar,
+            "text": text,
+            "kind": kind,
+        })
+
+    async def finish_with_podium(
+        self,
+        awards: List[Dict[str, str]],
+        gallery: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """Shared end-of-match podium transition across all games."""
+        await self.cleanup()
+        self.phase = "podium"
+        self.room.paused = False
+        rankings = self.build_rankings()
+        self.room.record_match_results(rankings)
+        await self.room.broadcast({
+            "type": "match_finished",
+            "gameId": self.game_id,
+            "rankings": rankings,
+            "gallery": gallery if gallery is not None else [],
+            "awards": awards,
+        })
+        await self.room.broadcast_state()
+
+    async def send_podium_to_player(
+        self,
+        player: "Player",
+        awards: List[Dict[str, str]],
+        gallery: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """Sync podium standings to a reconnecting or joining player."""
+        await self.room.send_to(player.id, {
+            "type": "match_finished",
+            "gameId": self.game_id,
+            "rankings": self.build_rankings(),
+            "gallery": gallery if gallery is not None else [],
+            "awards": awards,
+        })
 
     @abstractmethod
     async def start(self) -> None:

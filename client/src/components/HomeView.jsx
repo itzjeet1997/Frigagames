@@ -112,7 +112,7 @@ export function HomeView({
             onToggle={(e) => setAvatarsOpen(e.currentTarget.open)}
           >
             <summary className="cursor-pointer px-4 py-2.5 text-sm font-bold flex justify-between items-center">
-              <span>Change Animated Mascot</span>
+              <span>Change Mascot</span>
               <span className="text-xs text-[var(--text-muted)]">▾</span>
             </summary>
             <div className="px-3 pb-3 grid grid-cols-4 sm:grid-cols-6 gap-2">

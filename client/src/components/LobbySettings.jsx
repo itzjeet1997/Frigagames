@@ -1,50 +1,12 @@
-import React, { useState } from "react";
-import { makePackCode, parsePackCode } from "../lib/gameMeta";
+import React from "react";
 import { AppleSwitch, GlassSelect, PackChip, SegmentedControl } from "./GlassControls";
 
-function PackShareRow({ kind, getData, onApply, isHost }) {
-  const [status, setStatus] = useState("");
-  return (
-    <div className="flex flex-wrap gap-2 mt-2">
-      <button
-        type="button"
-        className="btn-glass px-3.5 py-1.5 text-xs"
-        onClick={async () => {
-          const code = makePackCode(kind, getData());
-          try {
-            await navigator.clipboard.writeText(code);
-            setStatus("copied");
-          } catch (_) {
-            window.prompt("Copy your custom pack code:", code);
-          }
-          setTimeout(() => setStatus(""), 1800);
-        }}
-      >
-        {status === "copied" ? "✅ Code Copied!" : "📤 Copy Pack Code"}
-      </button>
-      {isHost && (
-        <button
-          type="button"
-          className="btn-glass px-3.5 py-1.5 text-xs"
-          onClick={() => {
-            const pasted = window.prompt("Paste a FRIGA:... custom pack code:");
-            if (!pasted) return;
-            try {
-              const data = parsePackCode(pasted, kind);
-              if (!data) throw new Error("invalid");
-              onApply(data);
-              setStatus("imported");
-              setTimeout(() => setStatus(""), 1600);
-            } catch (_) {
-              window.alert("Could not read that FRIGA pack code.");
-            }
-          }}
-        >
-          {status === "imported" ? "✅ Imported!" : "📥 Import Code"}
-        </button>
-      )}
-    </div>
-  );
+function formatDrawTime(sec) {
+  const s = Number(sec || 0);
+  if (s < 60) return `${s}sec`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `${m}min ${rem}sec` : `${m}min`;
 }
 
 export function LobbySettings({ roomState, isHost, isSpectator, isAudience, sendWs, onUpdateSettings }) {
@@ -87,9 +49,9 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
           />
           <GlassSelect
             label="Draw Time"
-            options={[30, 45, 60, 80, 100, 120]}
-            value={s.draw_time ?? 80}
-            format={(v) => `${v} seconds`}
+            options={[30, 45, 60, 90, 120, 150, 180]}
+            value={s.draw_time ?? 90}
+            format={formatDrawTime}
             disabled={!isHost}
             onChange={(v) => onUpdateSettings({ draw_time: v })}
           />
@@ -161,57 +123,6 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
             ))}
           </div>
         </details>
-
-        <details className="rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-3">
-          <summary className="cursor-pointer text-sm font-bold flex items-center justify-between">
-            <span>✍️ Custom Words &amp; Pack Share {(s.custom_words || []).length > 0 ? `(${(s.custom_words || []).length})` : ""}</span>
-            <span className="text-xs text-[var(--text-muted)]">▾</span>
-          </summary>
-          <div className="flex flex-col gap-2.5 mt-2.5">
-            <AppleSwitch
-              icon="📌"
-              label="Use Custom Words Only"
-              checked={Boolean(s.custom_only)}
-              disabled={!isHost}
-              onChange={(val) => onUpdateSettings({ custom_only: val })}
-            />
-            {isHost && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="btn-glass px-3 py-1.5 text-xs"
-                  onClick={() => sendWs({ type: "load_custom_1000" })}
-                >
-                  📥 Load 1,000-Word Mega List
-                </button>
-                {(s.custom_words || []).length > 0 && (
-                  <button
-                    type="button"
-                    className="btn-glass px-3 py-1.5 text-xs"
-                    onClick={() => onUpdateSettings({ custom_words: "" })}
-                  >
-                    🗑️ Clear Custom Words
-                  </button>
-                )}
-              </div>
-            )}
-            <textarea
-              key={`cw_${(s.custom_words || []).length}`}
-              rows={2}
-              className="friga-input text-xs"
-              disabled={!isHost}
-              placeholder="Comma-separated words: midnight ramen, Goa trip..."
-              defaultValue={(s.custom_words || []).join(", ")}
-              onBlur={(e) => onUpdateSettings({ custom_words: e.target.value })}
-            />
-            <PackShareRow
-              kind="ink"
-              isHost={isHost}
-              getData={() => ({ words: s.custom_words || [] })}
-              onApply={(d) => Array.isArray(d.words) && onUpdateSettings({ custom_words: d.words.join(", ") })}
-            />
-          </div>
-        </details>
       </div>
     );
   }
@@ -270,36 +181,6 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
           disabled={!isHost}
           onChange={(val) => onUpdateSettings({ safe_mode: val })}
         />
-
-        <details className="rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-3">
-          <summary className="cursor-pointer text-sm font-bold flex items-center justify-between">
-            <span>✍️ Custom Prompts &amp; Pack Share</span>
-            <span className="text-xs text-[var(--text-muted)]">▾</span>
-          </summary>
-          <div className="flex flex-col gap-2.5 mt-2.5">
-            <AppleSwitch
-              icon="📌"
-              label="Use Custom Prompts Only"
-              checked={Boolean(s.odd_custom_only)}
-              disabled={!isHost}
-              onChange={(val) => onUpdateSettings({ odd_custom_only: val })}
-            />
-            <textarea
-              rows={2}
-              className="friga-input text-xs"
-              disabled={!isHost}
-              placeholder="One custom prompt per line..."
-              defaultValue={(s.odd_custom_prompts || []).join("\n")}
-              onBlur={(e) => onUpdateSettings({ odd_custom_prompts: e.target.value })}
-            />
-            <PackShareRow
-              kind="odd"
-              isHost={isHost}
-              getData={() => ({ prompts: s.odd_custom_prompts || [] })}
-              onApply={(d) => Array.isArray(d.prompts) && onUpdateSettings({ odd_custom_prompts: d.prompts.join("\n") })}
-            />
-          </div>
-        </details>
       </div>
     );
   }
@@ -307,17 +188,25 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
   if (gid === "hidden_mole") {
     return (
       <div className="flex flex-col gap-3">
-        <SegmentedControl
-          label="Decoy Mode"
-          subtitle={s.mole_mode === "blank" ? "No cover word" : "1,000 Lookalike Pairs"}
-          value={s.mole_mode || "pairs"}
-          disabled={!isHost}
-          options={[
-            { value: "pairs", label: "🃏 Word Pairs" },
-            { value: "blank", label: "🙈 Classic Blank" },
-          ]}
-          onChange={(v) => onUpdateSettings({ mole_mode: v })}
-        />
+        <div className="rounded-2xl p-3 bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs text-[var(--text-muted)] leading-relaxed">
+          <strong className="text-[var(--text-main)]">Classic Bank (1,000 Word Pairs):</strong> Civilians share the secret word, Imposters get a similar word, and Whites get no word! Imposters + Whites stay fewer than Civilians.
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <SegmentedControl
+            label="Imposters"
+            value={s.mole_imposters ?? 1}
+            disabled={!isHost}
+            options={[1, 2, 3]}
+            onChange={(v) => onUpdateSettings({ mole_imposters: Number(v) })}
+          />
+          <SegmentedControl
+            label="Whites (No Word)"
+            value={s.mole_whites ?? 1}
+            disabled={!isHost}
+            options={[0, 1, 2]}
+            onChange={(v) => onUpdateSettings({ mole_whites: Number(v) })}
+          />
+        </div>
         <SegmentedControl
           label="Rounds"
           value={s.mole_rounds ?? 3}
@@ -347,23 +236,13 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
             onChange={(v) => onUpdateSettings({ mole_discussion_time: v })}
           />
         </div>
-        <div className="flex flex-col gap-2">
-          <AppleSwitch
-            icon="🕵️"
-            label="Double Decoys"
-            description="Assigns 2 Decoys when 7+ players join"
-            checked={Boolean(s.mole_two_moles)}
-            disabled={!isHost}
-            onChange={(val) => onUpdateSettings({ mole_two_moles: val })}
-          />
-          <AppleSwitch
-            icon="👶"
-            label="Family-Safe Filter"
-            checked={Boolean(s.safe_mode)}
-            disabled={!isHost}
-            onChange={(val) => onUpdateSettings({ safe_mode: val })}
-          />
-        </div>
+        <AppleSwitch
+          icon="👶"
+          label="Family-Safe Filter"
+          checked={Boolean(s.safe_mode)}
+          disabled={!isHost}
+          onChange={(val) => onUpdateSettings({ safe_mode: val })}
+        />
       </div>
     );
   }
@@ -433,15 +312,27 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
           )}
         </div>
         {activeCount < 4 ? (
-          <div className="rounded-2xl p-3.5 bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs text-[var(--text-muted)]">
-            <strong className="block text-[var(--text-main)] mb-1">Co-op Squad Mode (2–3 Players)</strong>
-            With 2–3 friends, Blind Matrix automatically plays in Co-op mode! With 4+ players it splits into Crimson vs Azure Squads.
+          <div className="rounded-2xl p-3.5 bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs text-[var(--text-muted)] flex flex-col gap-2">
+            <div>
+              <strong className="block text-[var(--text-main)] mb-1">Co-op Mode (2–3 Players)</strong>
+              With 2–3 friends, Blind Matrix plays in Co-op mode! With 4+ players it splits into Red Team vs Blue Team (Yellow = Common Word, Black = Dead/Kill Word).
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(roomState.players || [])
+                .filter((p) => p.connected && !p.isAudience)
+                .map((p) => (
+                  <span key={p.id} className="px-2.5 py-1 rounded-xl bg-[var(--glass-bg-elevated)] border border-[var(--glass-border)] text-[var(--text-main)] font-semibold">
+                    {p.name}
+                    {roles[p.id] === "lead" ? " • 📡 Co-op Lead" : " • Operative"}
+                  </span>
+                ))}
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {["red", "blue"].map((teamId) => (
-              <div key={teamId} className={`rounded-2xl p-3 border ${teamId === "red" ? "border-rose-500/35 bg-rose-500/10" : "border-blue-500/35 bg-blue-500/10"}`}>
-                <h4 className="font-bold text-sm mb-2">{teamId === "red" ? "🔴 Crimson Squad" : "🔵 Azure Squad"}</h4>
+              <div key={teamId} className={`rounded-2xl p-3 border ${teamId === "red" ? "border-red-500/40 bg-red-500/10" : "border-blue-500/40 bg-blue-500/10"}`}>
+                <h4 className="font-bold text-sm mb-2">{teamId === "red" ? "🔴 Red Team" : "🔵 Blue Team"}</h4>
                 <div className="flex flex-col gap-1 mb-2.5">
                   {(roomState.players || [])
                     .filter((p) => !p.isAudience && (teams[p.id] || "red") === teamId)
@@ -455,7 +346,7 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
                 {!isSpectator && !isAudience && (
                   <div className="flex gap-1.5">
                     <button type="button" className="btn-glass flex-1 py-1.5 text-xs" onClick={() => sendWs({ type: "grid_join_team", team: teamId, role: "operative" })}>
-                      Join Squad
+                      Join Team
                     </button>
                     <button type="button" className="btn-primary flex-1 py-1.5 text-xs" onClick={() => sendWs({ type: "grid_join_team", team: teamId, role: "lead" })}>
                       Be Lead

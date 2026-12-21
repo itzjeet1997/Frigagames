@@ -16,15 +16,16 @@ export function SignalGridStage({ roomState, sendWs }) {
 
   const tileColorCls = (color, revealed, isKeymap) => {
     if (revealed) {
-      if (color === "red") return "bg-rose-500 text-white border-rose-600";
-      if (color === "blue") return "bg-blue-500 text-white border-blue-600";
-      if (color === "hazard") return "bg-slate-900 text-amber-300 border-amber-400";
-      return "bg-amber-200/80 text-slate-900 border-amber-400/70";
+      if (color === "red") return "bg-red-600 text-white border-red-700";
+      if (color === "blue") return "bg-blue-600 text-white border-blue-700";
+      if (color === "hazard") return "bg-black text-white border-zinc-700";
+      return "bg-yellow-300 text-slate-950 border-yellow-500";
     }
     if (isKeymap) {
-      if (color === "red") return "border-rose-500 bg-rose-500/18";
-      if (color === "blue") return "border-blue-500 bg-blue-500/18";
-      if (color === "hazard") return "border-amber-500 bg-slate-900/25";
+      if (color === "red") return "border-red-500 bg-red-500/20";
+      if (color === "blue") return "border-blue-500 bg-blue-500/20";
+      if (color === "hazard") return "border-zinc-900 dark:border-white bg-black text-white";
+      if (color === "neutral") return "border-yellow-400 bg-yellow-300/25";
     }
     return "bg-[var(--surface-subtle)] border-[var(--glass-border)]";
   };
@@ -33,9 +34,9 @@ export function SignalGridStage({ roomState, sendWs }) {
     <div className="w-full max-w-3xl mx-auto my-auto flex flex-col gap-2.5">
       <div className="glass-card p-3 flex items-center justify-between gap-2 flex-wrap text-xs font-bold">
         <div className="flex gap-2 flex-wrap">
-          <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-500">🔴 Crimson: {g.redRemaining || 0} left</span>
+          <span className="px-2.5 py-1 rounded-full bg-red-500/15 text-red-500">🔴 Red: {g.redRemaining || 0} left</span>
           {!g.coopMode ? (
-            <span className="px-2.5 py-1 rounded-full bg-blue-500/15 text-blue-500">🔵 Azure: {g.blueRemaining || 0} left</span>
+            <span className="px-2.5 py-1 rounded-full bg-blue-500/15 text-blue-500">🔵 Blue: {g.blueRemaining || 0} left</span>
           ) : (
             <span className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)]">⏳ Co-op Turns: {g.coopTurnsLeft || 0}</span>
           )}
@@ -88,7 +89,7 @@ export function SignalGridStage({ roomState, sendWs }) {
             </form>
           ) : (
             <div className="text-xs font-semibold text-[var(--text-muted)]">
-              Waiting for {g.activeTeam === "blue" ? "Azure" : "Crimson"} Signal Lead&apos;s clue...
+              Waiting for {g.activeTeam === "blue" ? "Blue" : "Red"} Signal Lead&apos;s clue...
             </div>
           )
         ) : (
@@ -113,8 +114,18 @@ export function SignalGridStage({ roomState, sendWs }) {
       </div>
 
       {pendingTile && (
-        <div className="rounded-xl px-3 py-2 text-xs font-bold text-amber-600 bg-amber-500/15 border border-amber-500/40 text-center">
-          Tap &ldquo;{pendingTile.word}&rdquo; one more time to confirm reveal (protects against thumb slips)
+        <div className="rounded-xl px-3 py-2 text-xs font-bold text-amber-600 bg-amber-500/15 border border-amber-500/40 flex flex-wrap items-center justify-center gap-2 text-center">
+          <span>Tap &ldquo;{pendingTile.word}&rdquo; again to reveal</span>
+          <button
+            type="button"
+            className="btn-glass px-2.5 py-1 text-[11px]"
+            onClick={() => {
+              sendWs({ type: "grid_ping_tile", index: pendingTile.index });
+              setPendingIdx(null);
+            }}
+          >
+            👀 Suggest to Team
+          </button>
         </div>
       )}
 
@@ -123,6 +134,7 @@ export function SignalGridStage({ roomState, sendWs }) {
           const isPending = activePending === tile.index && !tile.revealed;
           const showKeymap = !tile.revealed && isLead && !shield;
           const disabled = tile.revealed || g.subphase !== "guess" || isLead || !isYourTurn;
+          const pings = tile.pings || [];
 
           return (
             <button
@@ -137,13 +149,18 @@ export function SignalGridStage({ roomState, sendWs }) {
                   setPendingIdx(tile.index);
                 }
               }}
-              className={`min-w-0 w-full min-h-[46px] sm:min-h-[60px] rounded-xl px-1 py-1.5 text-[clamp(8.5px,2.3vw,12px)] font-extrabold uppercase tracking-tight border flex items-center justify-center text-center leading-[1.22] overflow-hidden [overflow-wrap:anywhere] transition ${tileColorCls(
+              className={`relative min-w-0 w-full min-h-[46px] sm:min-h-[60px] rounded-xl px-1 py-1.5 text-[clamp(8.5px,2.3vw,12px)] font-extrabold uppercase tracking-tight border flex flex-col items-center justify-center text-center leading-[1.22] overflow-hidden [overflow-wrap:anywhere] transition ${tileColorCls(
                 tile.color,
                 tile.revealed,
                 showKeymap
               )} ${isPending ? "ring-2 ring-amber-400 scale-[1.03]" : ""} ${!disabled ? "hover:scale-[1.02] cursor-pointer" : ""}`}
             >
               <span className="max-w-full whitespace-pre-line">{isPending ? `CONFIRM\n${tile.word}` : tile.word}</span>
+              {pings.length > 0 && !tile.revealed && (
+                <span className="text-[9px] font-bold opacity-85 leading-none mt-0.5 truncate max-w-full">
+                  👀 {pings.join(", ")}
+                </span>
+              )}
             </button>
           );
         })}

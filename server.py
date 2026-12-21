@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse
@@ -106,11 +107,21 @@ async def handle_ws_session(ws: WebSocketConnection) -> None:
     room = None
     spec_id = None
     hb_task = asyncio.create_task(_ws_heartbeat(ws))
+    rate_win_start = time.monotonic()
+    rate_count = 0
     try:
         while not ws.closed:
             raw = await ws.recv_text()
             if raw is None:
                 break
+            now = time.monotonic()
+            if now - rate_win_start >= 1.0:
+                rate_win_start = now
+                rate_count = 1
+            else:
+                rate_count += 1
+                if rate_count > 75:
+                    continue
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
@@ -135,12 +146,24 @@ async def handle_ws_session(ws: WebSocketConnection) -> None:
 
                 if create:
                     room = room_manager.create_room(game_id=game_id)
+                    if not room:
+                        await ws.send_json({
+                            "type": "join_error",
+                            "message": "Server room limit reached — please try again in a moment.",
+                        })
+                        continue
                 else:
                     room = room_manager.get_room(code)
                     if not room:
                         await ws.send_json({
                             "type": "join_error",
-                            "message": f"Room '{code}' was not found. Double-check the code or start a new party!",
+                            "message": f"Game '{code}' doesn't exist — it may have ended or the room code is invalid.",
+                        })
+                        continue
+                    if not spectator and len(room.players) >= 30 and not room.find_by_token(token):
+                        await ws.send_json({
+                            "type": "join_error",
+                            "message": f"Room '{code}' is currently full (30 players max).",
                         })
                         continue
 

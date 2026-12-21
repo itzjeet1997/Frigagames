@@ -107,6 +107,8 @@ class BlitzQuizGame(GamePlugin):
         await self.room.broadcast_state()
 
     async def _reveal_question(self) -> None:
+        if self.phase != "question":
+            return
         self.phase = "reveal"
         self.phase_end_ts = time.monotonic() + REVEAL_SECONDS
 
@@ -154,28 +156,7 @@ class BlitzQuizGame(GamePlugin):
         return awards
 
     async def _finish_match(self) -> None:
-        await self.cleanup()
-        self.phase = "podium"
-        self.room.paused = False
-        rankings = [
-            {
-                "id": p.id,
-                "name": p.name,
-                "avatar": p.avatar,
-                "color": p.color,
-                "score": p.score,
-            }
-            for p in sorted(self.room.connected_players(), key=lambda x: x.score, reverse=True)
-        ]
-        self.room.record_match_results(rankings)
-        await self.room.broadcast({
-            "type": "match_finished",
-            "gameId": self.game_id,
-            "rankings": rankings,
-            "gallery": [],
-            "awards": self._compute_awards(),
-        })
-        await self.room.broadcast_state()
+        await self.finish_with_podium(self._compute_awards())
 
     async def _ticker_loop(self) -> None:
         try:
@@ -210,23 +191,14 @@ class BlitzQuizGame(GamePlugin):
             elapsed = max(0.1, time.monotonic() - self.question_start_ts)
             self.submissions[player.id] = {"choice": choice, "elapsed": elapsed}
             player.guessed = True
-            await self.room.broadcast_state()
             if all(p.id in self.submissions for p in self.room.connected_players()):
                 await self._reveal_question()
+            else:
+                await self.room.broadcast_state()
             return
 
         if msg_type == "guess_chat":
-            safe = bool(self.room.settings.get("safe_mode", False))
-            text = filter_family_text(str(payload.get("text", "")).strip()[:120], safe)
-            if text:
-                await self.room.broadcast({
-                    "type": "chat_message",
-                    "playerId": player.id,
-                    "playerName": player.name,
-                    "avatar": player.avatar,
-                    "text": text,
-                    "kind": "normal",
-                })
+            await self.emit_chat(player, payload.get("text", ""))
             return
 
         if msg_type == "play_again" and player.is_host and self.phase == "podium":
@@ -234,27 +206,15 @@ class BlitzQuizGame(GamePlugin):
 
     async def on_player_join(self, player: "Player", is_reconnect: bool) -> None:
         if self.phase == "podium":
-            rankings = [
-                {
-                    "id": p.id,
-                    "name": p.name,
-                    "avatar": p.avatar,
-                    "color": p.color,
-                    "score": p.score,
-                }
-                for p in sorted(self.room.connected_players(), key=lambda x: x.score, reverse=True)
-            ]
-            await self.room.send_to(player.id, {
-                "type": "match_finished",
-                "gameId": self.game_id,
-                "rankings": rankings,
-                "gallery": [],
-                "awards": self._compute_awards(),
-            })
+            await self.send_podium_to_player(player, self._compute_awards())
 
     async def on_player_leave(self, player: "Player") -> None:
-        if self.phase in ("question", "reveal") and len(self.room.connected_players()) < 1:
-            await self.reset_to_lobby()
+        if self.phase in ("question", "reveal"):
+            connected = self.room.connected_players()
+            if len(connected) < 1:
+                await self.reset_to_lobby()
+            elif self.phase == "question" and all(p.id in self.submissions for p in connected):
+                await self._reveal_question()
 
     def get_public_state(self, viewer: "Player") -> Dict[str, Any]:
         opts = list(self.current_q.get("options", []))

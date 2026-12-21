@@ -115,13 +115,15 @@ export function ThatsOddStage({ roomState, sendWs }) {
                         >
                           {card.votedByYou ? "🔥 Voted!" : "🔥 Out-of-Box"}
                         </button>
-                        <button
-                          type="button"
-                          className={`btn-glass px-3 py-1.5 text-xs ${card.flaggedByYou ? "border-rose-500 text-rose-500" : ""}`}
-                          onClick={() => sendWs({ type: "odd_flag_offtopic", targetId: card.id })}
-                        >
-                          {card.flaggedByYou ? "❌ Flagged" : "❌ Off-Topic"}
-                        </button>
+                        {activeCount >= 3 && (
+                          <button
+                            type="button"
+                            className={`btn-glass px-3 py-1.5 text-xs ${card.flaggedByYou ? "border-rose-500 text-rose-500" : ""}`}
+                            onClick={() => sendWs({ type: "odd_flag_offtopic", targetId: card.id })}
+                          >
+                            {card.flaggedByYou ? "❌ Flagged" : "❌ Off-Topic"}
+                          </button>
+                        )}
                       </div>
                     )
                   ) : (

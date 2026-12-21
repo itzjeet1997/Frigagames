@@ -59,6 +59,19 @@ export function InkRushStage({
     }
   }, [canDrawNow, g.vanishingInk, boardRef]);
 
+  // Auto-submit Knock-Off sketch right before timer hits 0 so art isn't lost
+  useEffect(() => {
+    if (
+      isKnockDraw &&
+      !roomState.isSpectator &&
+      !roomState.isAudience &&
+      !g.knockoffSubmitted &&
+      (g.timeLeft ?? 99) <= 1
+    ) {
+      sendWs({ type: "knockoff_submit", actions: boardRef.current?.localActions || [] });
+    }
+  }, [isKnockDraw, g.knockoffSubmitted, g.timeLeft, roomState.isSpectator, roomState.isAudience, boardRef, sendWs]);
+
   const hideCanvasForSpecial =
     isKnockVote || isRelayReveal || (isRelayGuess && g.relayActiveId !== roomState.youId);
 

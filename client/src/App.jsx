@@ -86,7 +86,7 @@ export default function App() {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("friga_theme", theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#070a17" : "#f5f7ff");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#040406" : "#f5f7ff");
   }, [theme]);
 
   useEffect(() => {
@@ -284,6 +284,7 @@ export default function App() {
       let ka = null;
 
       ws.addEventListener("open", () => {
+        if (wsRef.current !== ws) return;
         setReconnecting(false);
         setLoadingMessage("Loading game screen...");
         const token = !create && !spectator && !audience && code ? localStorage.getItem(`friga_token_${code}`) || "" : "";
@@ -303,6 +304,7 @@ export default function App() {
       });
 
       ws.addEventListener("message", (evt) => {
+        if (wsRef.current !== ws) return;
         let msg;
         try { msg = JSON.parse(evt.data); } catch (_) { return; }
 
@@ -464,13 +466,15 @@ export default function App() {
             sessionRef.current.roomCode = "";
             setLoadingMessage("");
             setRoomState(null);
-            toast(msg.reason || "Removed from room.");
+            setHomeError(msg.reason || "This game has ended.");
+            toast(msg.reason || "This game has ended.");
             break;
         }
       });
 
       ws.addEventListener("close", () => {
         clearInterval(ka);
+        if (wsRef.current !== ws) return;
         if (manualLeaveRef.current) {
           setLoadingMessage("");
           return;
@@ -510,7 +514,7 @@ export default function App() {
     return `${base}/?room=${encodeURIComponent(roomState.roomCode)}`;
   }, [roomState?.roomCode, lanOrigin]);
 
-  const leaveRoom = () => {
+  const leaveRoom = useCallback(() => {
     manualLeaveRef.current = true;
     lastTurnKeyRef.current = "";
     sessionRef.current = { roomCode: "", isSpectator: false, isAudience: false };
@@ -522,7 +526,56 @@ export default function App() {
     url.searchParams.delete("room");
     url.searchParams.delete("mode");
     window.history.replaceState({}, "", url.toString());
-  };
+  }, [sendWs]);
+
+  // Guard accidental mobile Back swipe & tab close while inside an active room
+  useEffect(() => {
+    if (!roomState) return undefined;
+    try {
+      if (!window.history.state?.frigaRoom) {
+        window.history.pushState({ frigaRoom: true }, "");
+      }
+    } catch (_) {}
+    const onPopState = () => {
+      if (inviteOpen) {
+        setInviteOpen(false);
+        try { window.history.pushState({ frigaRoom: true }, ""); } catch (_) {}
+        return;
+      }
+      if (soundOpen) {
+        setSoundOpen(false);
+        try { window.history.pushState({ frigaRoom: true }, ""); } catch (_) {}
+        return;
+      }
+      if (window.confirm("Leave this game room and return to FrigaGames Hub?")) {
+        leaveRoom();
+      } else {
+        try { window.history.pushState({ frigaRoom: true }, ""); } catch (_) {}
+      }
+    };
+    const onBeforeUnload = (e) => {
+      if (phase !== "lobby" && phase !== "podium") {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [Boolean(roomState), inviteOpen, soundOpen, phase, leaveRoom]);
+
+  // Live host-disconnect countdown mirror
+  const [hostGraceTick, setHostGraceTick] = useState(0);
+  useEffect(() => {
+    const initial = Number(roomState?.hostGraceLeft || 0);
+    setHostGraceTick(initial);
+    if (initial <= 0) return undefined;
+    const iv = setInterval(() => setHostGraceTick((s) => Math.max(0, s - 1)), 1000);
+    return () => clearInterval(iv);
+  }, [roomState?.hostGraceLeft]);
 
   const activeWmKey = roomState ? roomState.gameId : selectedHomeGame;
   const isHost = Boolean(roomState?.players?.find((p) => p.id === roomState.youId)?.isHost);
@@ -571,6 +624,12 @@ export default function App() {
       {reconnecting && (
         <div className="fixed top-0 inset-x-0 z-50 text-center py-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-rose-500 shadow-lg">
           ⚡ Connection dropped — reconnecting to your gathering...
+        </div>
+      )}
+
+      {!reconnecting && hostGraceTick > 0 && (
+        <div className="fixed top-0 inset-x-0 z-50 text-center py-1.5 text-xs font-bold text-white bg-gradient-to-r from-rose-600 to-amber-500 shadow-lg">
+          👑 Host disconnected — room closes in {hostGraceTick}s unless they return
         </div>
       )}
 

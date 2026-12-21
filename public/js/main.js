@@ -81,7 +81,7 @@ function applyTheme(theme) {
   localStorage.setItem("friga_theme", state.theme);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute("content", state.theme === "dark" ? "#070a17" : "#f5f7ff");
+    metaTheme.setAttribute("content", state.theme === "dark" ? "#040406" : "#f5f7ff");
   }
   $("btn-theme-home").textContent = state.theme === "dark" ? "☀️ Light" : "🌙 Dark";
   $("btn-theme-lobby").textContent = state.theme === "dark" ? "☀️" : "🌙";
@@ -680,9 +680,15 @@ function handleServerMessage(msg) {
       break;
     }
     case "kicked": {
+      setLoadingOverlay("");
       state.manualLeave = true;
       state.roomCode = "";
-      toast(msg.reason || "Removed from room.");
+      const errEl = $("home-error");
+      if (errEl) {
+        errEl.textContent = msg.reason || "This game has ended.";
+        errEl.classList.remove("hidden");
+      }
+      toast(msg.reason || "This game has ended.");
       showView("home");
       break;
     }

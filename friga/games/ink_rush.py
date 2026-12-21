@@ -152,11 +152,7 @@ class InkRushGame(GamePlugin):
         self.drawer_total_pts.clear()
         self.room.paused = False
 
-        self.word_pool = collect_words(
-            self._settings().get("packs", []),
-            self._settings().get("custom_words", []),
-            bool(self._settings().get("custom_only", False)),
-        )
+        self.word_pool = collect_words(self._settings().get("packs", []))
         for p in self.room.players.values():
             p.score = 0
             p.guessed = False
@@ -225,6 +221,8 @@ class InkRushGame(GamePlugin):
         await self.room.broadcast_state()
 
     async def _start_knockoff_vote(self) -> None:
+        if self.phase != "knockoff_draw":
+            return
         if not self.knockoff_submissions:
             await self._advance_knockoff_or_finish()
             return
@@ -233,6 +231,8 @@ class InkRushGame(GamePlugin):
         await self.room.broadcast_state()
 
     async def _end_knockoff_round(self) -> None:
+        if self.phase != "knockoff_vote":
+            return
         tally: Dict[str, int] = {}
         for tid in self.knockoff_votes.values():
             tally[tid] = tally.get(tid, 0) + 1
@@ -514,29 +514,8 @@ class InkRushGame(GamePlugin):
         return awards
 
     async def _finish_match(self) -> None:
-        await self.cleanup()
-        self.phase = "podium"
         self.drawer_id = None
-        self.room.paused = False
-        rankings = [
-            {
-                "id": p.id,
-                "name": p.name,
-                "avatar": p.avatar,
-                "color": p.color,
-                "score": p.score,
-            }
-            for p in sorted(self.room.connected_players(), key=lambda x: x.score, reverse=True)
-        ]
-        self.room.record_match_results(rankings)
-        await self.room.broadcast({
-            "type": "match_finished",
-            "gameId": self.game_id,
-            "rankings": rankings,
-            "gallery": self.round_gallery,
-            "awards": self._compute_awards(),
-        })
-        await self.room.broadcast_state()
+        await self.finish_with_podium(self._compute_awards(), gallery=self.round_gallery)
 
     async def _ticker_loop(self) -> None:
         try:
@@ -604,19 +583,21 @@ class InkRushGame(GamePlugin):
             if isinstance(actions, list):
                 self.knockoff_submissions[player.id] = actions[:400]
                 player.guessed = True
-                await self.room.broadcast_state()
                 if all(p.id in self.knockoff_submissions for p in self.room.connected_players()):
                     await self._start_knockoff_vote()
+                else:
+                    await self.room.broadcast_state()
             return
 
         if msg_type == "knockoff_vote" and self.phase == "knockoff_vote":
             tid = str(payload.get("targetId", ""))
             if tid in self.knockoff_submissions and tid != player.id:
                 self.knockoff_votes[player.id] = tid
-                await self.room.broadcast_state()
                 voters = self.room.connected_players() + self.room.audience_players()
                 if all(p.id in self.knockoff_votes for p in voters):
                     await self._end_knockoff_round()
+                else:
+                    await self.room.broadcast_state()
             return
 
         if msg_type == "relay_submit":
@@ -898,32 +879,16 @@ class InkRushGame(GamePlugin):
                 "timeLeft": self._time_left(),
             })
         elif self.phase == "podium":
-            rankings = [
-                {
-                    "id": p.id,
-                    "name": p.name,
-                    "avatar": p.avatar,
-                    "color": p.color,
-                    "score": p.score,
-                }
-                for p in sorted(self.room.connected_players(), key=lambda x: x.score, reverse=True)
-            ]
-            await self.room.send_to(player.id, {
-                "type": "match_finished",
-                "gameId": self.game_id,
-                "rankings": rankings,
-                "gallery": self.round_gallery,
-                "awards": self._compute_awards(),
-            })
+            await self.send_podium_to_player(player, self._compute_awards(), gallery=self.round_gallery)
 
     async def on_player_leave(self, player: "Player") -> None:
         if player.is_audience:
             return
+        connected = self.room.connected_players()
+        if len(connected) < 2 and self.phase not in ("lobby", "podium"):
+            await self.reset_to_lobby()
+            return
         if self.phase in ("choosing", "drawing"):
-            connected = self.room.connected_players()
-            if len(connected) < 2:
-                await self.reset_to_lobby()
-                return
             if player.id == self.drawer_id:
                 await self.room.broadcast({
                     "type": "system_notice",
@@ -938,6 +903,15 @@ class InkRushGame(GamePlugin):
                 ]
                 if self.phase == "drawing" and not remaining:
                     await self._end_turn("all_guessed")
+        elif self.phase == "knockoff_draw":
+            if all(p.id in self.knockoff_submissions for p in connected):
+                await self._start_knockoff_vote()
+        elif self.phase == "knockoff_vote":
+            voters = connected + self.room.audience_players()
+            if voters and all(p.id in self.knockoff_votes for p in voters):
+                await self._end_knockoff_round()
+        elif self.phase in ("relay_draw", "relay_guess") and player.id == self.relay_active_id:
+            await self._commit_relay_step("")
 
     def get_public_state(self, viewer: "Player") -> Dict[str, Any]:
         can_see_word = (
