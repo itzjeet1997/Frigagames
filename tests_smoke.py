@@ -334,6 +334,11 @@ async def run_tests() -> None:
     st3_m = await c3.recv_state(lambda m: m["gameId"] == "hidden_mole" and m["game"]["phase"] == "role_reveal")
     moles = [s["game"]["isMole"] for s in (st1_m, st2_m, st3_m)]
     assert sum(1 for x in moles if x) == 1
+    for st_p in (st1_m, st2_m, st3_m):
+        if st_p["game"]["isMole"]:
+            assert st_p["game"]["decoyWord"] != "" and st_p["game"]["secretWord"] == ""
+        else:
+            assert st_p["game"]["secretWord"] != "" and st_p["game"]["decoyWord"] == ""
 
     for cli in (c1, c2, c3):
         await cli.send_json({"type": "mole_ready"})
@@ -351,6 +356,7 @@ async def run_tests() -> None:
     await c2.send_json({"type": "mole_cast_vote", "targetId": p3_id})
     await c3.send_json({"type": "mole_cast_vote", "targetId": p1_id})
     st_after_vote = await c1.recv_state(lambda m: m["game"]["phase"] == "round_end")
+    assert st_after_vote["game"]["secretWord"] != "" and st_after_vote["game"]["decoyWord"] != ""
     assert len(st_after_vote["game"]["voteMap"]) == 3
     assert len(st_after_vote["game"]["voteCounts"]) == 3
     for cli in (c1, c2, c3):

@@ -308,6 +308,17 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
     return (
       <div className="flex flex-col gap-3">
         <SegmentedControl
+          label="Decoy Mode"
+          subtitle={s.mole_mode === "blank" ? "No cover word" : "1,000 Lookalike Pairs"}
+          value={s.mole_mode || "pairs"}
+          disabled={!isHost}
+          options={[
+            { value: "pairs", label: "🃏 Word Pairs" },
+            { value: "blank", label: "🙈 Classic Blank" },
+          ]}
+          onChange={(v) => onUpdateSettings({ mole_mode: v })}
+        />
+        <SegmentedControl
           label="Rounds"
           value={s.mole_rounds ?? 3}
           disabled={!isHost}

@@ -648,7 +648,13 @@ export function renderHiddenMoleStage(container, state, sendWs) {
     } else if (g.phase === "round_end") {
       roleLeft.appendChild(el("div", "mole-secret-main", `Secret Word: ${g.secretWord}`));
     } else if (g.isMole) {
-      roleLeft.appendChild(el("div", "mole-secret-main", "🕵️ YOU ARE THE DECOY — Blend into the house!"));
+      roleLeft.appendChild(
+        el(
+          "div",
+          "mole-secret-main",
+          g.decoyWord ? `🕵️ YOU ARE THE DECOY — Cover Word: ${g.decoyWord}` : "🕵️ YOU ARE THE DECOY — Blend into the house!"
+        )
+      );
     } else {
       roleLeft.appendChild(el("div", "mole-secret-main", `🔑 Secret Word: ${g.secretWord}`));
     }
@@ -795,7 +801,13 @@ export function renderHiddenMoleStage(container, state, sendWs) {
     const dram = el("div", `glass-card mole-dramatic-banner ${moleCaught ? "caught" : "escaped"}`);
     dram.appendChild(el("div", "dram-kicker", moleCaught ? "🚨 SUSPECT EJECTED" : "🕵️ MOLE SLIPPED AWAY"));
     dram.appendChild(el("h2", "", summaryText));
-    dram.appendChild(el("p", "", `Decoy: ${moles.join(", ") || "—"} • Secret Word: "${g.secretWord}"`));
+    dram.appendChild(
+      el(
+        "p",
+        "",
+        `Decoy: ${moles.join(", ") || "—"} • Secret Word: "${g.secretWord}"${g.decoyWord ? ` • Cover Word: "${g.decoyWord}"` : ""}`
+      )
+    );
     container.appendChild(dram);
 
     if ((g.voteCounts || []).length > 0) {

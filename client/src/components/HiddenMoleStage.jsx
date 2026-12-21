@@ -36,7 +36,9 @@ export function HiddenMoleStage({ roomState, sendWs }) {
                 : g.phase === "round_end"
                   ? `Secret Word: ${g.secretWord}`
                   : g.isMole
-                    ? "🕵️ YOU ARE THE DECOY — Blend into the house!"
+                    ? g.decoyWord
+                      ? `🕵️ YOU ARE THE DECOY — Cover Word: ${g.decoyWord}`
+                      : "🕵️ YOU ARE THE DECOY — Blend into the house!"
                     : `🔑 Secret Word: ${g.secretWord}`}
           </div>
         </div>
@@ -211,6 +213,7 @@ export function HiddenMoleStage({ roomState, sendWs }) {
                 <h2 className="text-xl font-extrabold">{summaryText}</h2>
                 <p className="text-xs text-[var(--text-muted)] mt-1">
                   Decoy: {moles.join(", ") || "—"} • Secret Word: &ldquo;{g.secretWord}&rdquo;
+                  {g.decoyWord ? ` • Cover Word: "${g.decoyWord}"` : ""}
                 </p>
               </div>
             );

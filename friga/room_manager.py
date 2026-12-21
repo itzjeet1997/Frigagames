@@ -99,7 +99,8 @@ class Room:
             "odd_categories": ["everyday", "food_cravings", "travel_places", "pop_media", "wild_hypotheticals"],
             "odd_custom_prompts": [],
             "odd_custom_only": False,
-            # Hidden Mole
+            # House of Decoy
+            "mole_mode": "pairs",
             "mole_rounds": 3,
             "mole_clue_time": 25,
             "mole_discussion_time": 20,
@@ -499,6 +500,9 @@ class Room:
             else:
                 odd_prompts = self.settings["odd_custom_prompts"]
 
+            mole_mode = str(payload.get("mole_mode", self.settings["mole_mode"]))
+            if mole_mode not in ("pairs", "blank"):
+                mole_mode = "pairs"
             mole_rounds = max(1, min(8, int(payload.get("mole_rounds", self.settings["mole_rounds"]))))
             mole_clue_time = max(15, min(60, int(payload.get("mole_clue_time", self.settings["mole_clue_time"]))))
             mole_disc_time = max(0, min(60, int(payload.get("mole_discussion_time", self.settings["mole_discussion_time"]))))
@@ -526,6 +530,7 @@ class Room:
                 "odd_categories": [str(c) for c in odd_categories],
                 "odd_custom_prompts": odd_prompts[:60],
                 "odd_custom_only": bool(payload.get("odd_custom_only", self.settings["odd_custom_only"])),
+                "mole_mode": mole_mode,
                 "mole_rounds": mole_rounds,
                 "mole_clue_time": mole_clue_time,
                 "mole_discussion_time": mole_disc_time,

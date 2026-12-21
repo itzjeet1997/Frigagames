@@ -7,7 +7,7 @@ import time
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
 from friga.games.base import GamePlugin
-from friga.words import HIDDEN_MOLE_DECK, filter_family_text
+from friga.words import HIDDEN_MOLE_DECK, HIDDEN_MOLE_PAIRS, filter_family_text
 
 if TYPE_CHECKING:
     from friga.room_manager import Player, Room
@@ -37,6 +37,7 @@ class HiddenMoleGame(GamePlugin):
         self.used_words: Set[str] = set()
         self.category: str = ""
         self.secret_word: str = ""
+        self.decoy_word: str = ""
         self.mole_ids: Set[str] = set()
         self.ready_players: Set[str] = set()
 
@@ -108,6 +109,8 @@ class HiddenMoleGame(GamePlugin):
     async def reset_to_lobby(self) -> None:
         await self.cleanup()
         self.phase = "lobby"
+        self.secret_word = ""
+        self.decoy_word = ""
         self.mole_ids.clear()
         self.clues.clear()
         self.votes.clear()
@@ -141,14 +144,29 @@ class HiddenMoleGame(GamePlugin):
             p.round_points = 0
             p.guessed = False
 
-        available = [d for d in HIDDEN_MOLE_DECK if d["word"] not in self.used_words]
-        if not available:
-            self.used_words.clear()
-            available = list(HIDDEN_MOLE_DECK)
-        picked = random.choice(available)
-        self.used_words.add(picked["word"])
-        self.category = picked["category"]
-        self.secret_word = picked["word"]
+        mode = str(self.room.settings.get("mole_mode", "pairs"))
+        if mode == "pairs" and HIDDEN_MOLE_PAIRS:
+            avail_pairs = [p for p in HIDDEN_MOLE_PAIRS if f"{p['a']}|{p['b']}" not in self.used_words]
+            if not avail_pairs:
+                self.used_words.clear()
+                avail_pairs = list(HIDDEN_MOLE_PAIRS)
+            picked = random.choice(avail_pairs)
+            self.used_words.add(f"{picked['a']}|{picked['b']}")
+            self.category = picked["category"]
+            if random.random() < 0.5:
+                self.secret_word, self.decoy_word = picked["a"], picked["b"]
+            else:
+                self.secret_word, self.decoy_word = picked["b"], picked["a"]
+        else:
+            available = [d for d in HIDDEN_MOLE_DECK if d["word"] not in self.used_words]
+            if not available:
+                self.used_words.clear()
+                available = list(HIDDEN_MOLE_DECK)
+            picked = random.choice(available)
+            self.used_words.add(picked["word"])
+            self.category = picked["category"]
+            self.secret_word = picked["word"]
+            self.decoy_word = ""
 
         mole_count = 2 if (len(connected) >= 7 and self.room.settings.get("mole_two_moles")) else 1
         self.mole_ids = {p.id for p in random.sample(connected, mole_count)}
@@ -199,6 +217,9 @@ class HiddenMoleGame(GamePlugin):
             await asyncio.sleep(1.8)
             if self.phase == "mole_guess" and self.caught_mole_id == bot.id:
                 same_cat = [d["word"] for d in HIDDEN_MOLE_DECK if d["category"] == self.category]
+                for pair in HIDDEN_MOLE_PAIRS:
+                    if pair["category"] == self.category:
+                        same_cat.extend([pair["a"], pair["b"]])
                 guess = random.choice(same_cat) if same_cat else "coffee"
                 await self.handle_message(bot, "mole_final_guess", {"guess": guess})
         except asyncio.CancelledError:
@@ -407,6 +428,8 @@ class HiddenMoleGame(GamePlugin):
                 return
             if player.id not in self.mole_ids and self.secret_word.lower() in clue.lower():
                 clue = "🤫 [too direct!]"
+            elif player.id in self.mole_ids and self.decoy_word and self.decoy_word.lower() in clue.lower():
+                clue = "🤫 [too direct!]"
             self.clues.append({
                 "playerId": player.id,
                 "name": player.name,
@@ -529,8 +552,10 @@ class HiddenMoleGame(GamePlugin):
             "totalRounds": self.total_rounds,
             "timeLeft": self._time_left(),
             "category": self.category,
+            "moleMode": str(self.room.settings.get("mole_mode", "pairs")),
             "isMole": is_mole,
             "secretWord": self.secret_word if (not is_mole and viewer.id != "__tv__" and not viewer.is_audience) or reveal_roles else "",
+            "decoyWord": self.decoy_word if (is_mole and viewer.id != "__tv__" and not viewer.is_audience) or reveal_roles else "",
             "activeSpeakerId": self.active_speaker_id,
             "clues": self.clues,
             "readyCount": len(self.ready_players),
