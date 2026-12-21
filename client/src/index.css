@@ -478,3 +478,242 @@ h1, h2, h3, h4, .friga-wordmark {
     display: none !important;
   }
 }
+
+/* Home Animated SVG Game Previews (6.5s-7.5s synchronized loops) */
+.game-preview-svg text {
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  user-select: none;
+}
+
+/* 1. Sketch Roulette */
+.gp-ink-stroke-1 { stroke-dasharray: 100; stroke-dashoffset: 100; animation: gpInkDraw1 7s linear infinite; }
+.gp-ink-stroke-2 { stroke-dasharray: 100; stroke-dashoffset: 100; animation: gpInkDraw2 7s linear infinite; }
+.gp-ink-dot-1 { transform-box: fill-box; transform-origin: center; animation: gpPopMid 7s ease-out infinite; }
+.gp-ink-dot-2 { transform-box: fill-box; transform-origin: center; animation: gpPopMidLate 7s ease-out infinite; }
+.gp-ink-dot-3 { transform-box: fill-box; transform-origin: center; animation: gpPopMidLate 7s ease-out infinite; }
+.gp-ink-pen { animation: gpInkPen 7s linear infinite; }
+.gp-ink-hint-1 { animation: gpFadePre 7s linear infinite; }
+.gp-ink-hint-2 { animation: gpFadePost 7s linear infinite; }
+.gp-ink-msg-1 { animation: gpMsg1 7s ease-out infinite; }
+.gp-ink-msg-2 { animation: gpMsg2 7s ease-out infinite; }
+.gp-ink-msg-3 { animation: gpMsg3 7s ease-out infinite; }
+
+@keyframes gpInkDraw1 {
+  0%, 4% { stroke-dashoffset: 100; opacity: 0; }
+  8% { opacity: 1; }
+  30%, 90% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes gpInkDraw2 {
+  0%, 26% { stroke-dashoffset: 100; opacity: 0; }
+  30% { opacity: 1; }
+  44%, 90% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes gpPopMid {
+  0%, 38% { opacity: 0; transform: scale(0); }
+  45%, 90% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.8); }
+}
+@keyframes gpPopMidLate {
+  0%, 44% { opacity: 0; transform: scale(0); }
+  51%, 90% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; transform: scale(0.8); }
+}
+@keyframes gpInkPen {
+  0%, 4% { transform: translate(52px, 118px); opacity: 0; }
+  8% { transform: translate(65px, 102px); opacity: 1; }
+  16% { transform: translate(101px, 56px); opacity: 1; }
+  25% { transform: translate(146px, 116px); opacity: 1; }
+  36% { transform: translate(98px, 126px); opacity: 1; }
+  46% { transform: translate(105px, 98px); opacity: 1; }
+  54%, 100% { transform: translate(115px, 103px); opacity: 0; }
+}
+@keyframes gpFadePre {
+  0%, 44% { opacity: 1; }
+  47%, 95% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes gpFadePost {
+  0%, 44% { opacity: 0; }
+  47%, 90% { opacity: 1; }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpMsg1 {
+  0%, 16% { opacity: 0; transform: translateY(8px); }
+  22%, 90% { opacity: 1; transform: translateY(0); }
+  96%, 100% { opacity: 0; transform: translateY(0); }
+}
+@keyframes gpMsg2 {
+  0%, 42% { opacity: 0; transform: translateY(8px); }
+  48%, 90% { opacity: 1; transform: translateY(0); }
+  96%, 100% { opacity: 0; transform: translateY(0); }
+}
+@keyframes gpMsg3 {
+  0%, 62% { opacity: 0; transform: translateY(8px) scale(0.95); }
+  68%, 90% { opacity: 1; transform: translateY(0) scale(1); }
+  96%, 100% { opacity: 0; transform: translateY(0); }
+}
+
+/* 2. That's Odd */
+.gp-odd-card-1 { animation: gpCardIn1 7s ease-out infinite; }
+.gp-odd-card-2 { animation: gpCardIn2 7s ease-out infinite; }
+.gp-odd-card-3 { animation: gpCardIn3 7s ease-out infinite; }
+.gp-odd-lock { animation: gpOddLock 7s ease-out infinite; }
+.gp-odd-win { animation: gpOddWin 7s ease-out infinite; }
+.gp-odd-cursor { animation: gpOddCursor 7s ease-in-out infinite; }
+
+@keyframes gpCardIn1 {
+  0%, 3% { opacity: 0; transform: translateY(8px); }
+  9%, 34% { opacity: 1; transform: translateY(0); }
+  39%, 90% { opacity: 0.65; transform: translateY(0); }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpCardIn2 {
+  0%, 9% { opacity: 0; transform: translateY(8px); }
+  15%, 34% { opacity: 1; transform: translateY(0); }
+  39%, 90% { opacity: 0.65; transform: translateY(0); }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpCardIn3 {
+  0%, 15% { opacity: 0; transform: translateY(8px); }
+  21%, 90% { opacity: 1; transform: translateY(0); }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpOddLock {
+  0%, 32% { opacity: 0; }
+  38%, 90% { opacity: 1; }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpOddWin {
+  0%, 56% { opacity: 0; transform: scale(0.92); transform-box: fill-box; transform-origin: center; }
+  63%, 90% { opacity: 1; transform: scale(1); }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpOddCursor {
+  0%, 40% { transform: translate(180px, 128px) scale(1); opacity: 0; }
+  45% { transform: translate(295px, 84px) scale(1); opacity: 1; }
+  54% { transform: translate(295px, 84px) scale(0.75); opacity: 1; }
+  60% { transform: translate(295px, 84px) scale(1); opacity: 1; }
+  66%, 100% { transform: translate(295px, 84px); opacity: 0; }
+}
+
+/* 3. House of Decoy */
+.gp-mole-c1 { animation: gpCardIn1Clear 7.5s ease-out infinite; }
+.gp-mole-c2 { animation: gpCardIn2Clear 7.5s ease-out infinite; }
+.gp-mole-c3 { animation: gpCardIn3 7.5s ease-out infinite; }
+.gp-mole-b1 { animation: gpMsg1 7.5s ease-out infinite; }
+.gp-mole-b2 { animation: gpMoleBubble2 7.5s ease-out infinite; }
+.gp-mole-b3 { animation: gpMsg2 7.5s ease-out infinite; }
+.gp-mole-caught { animation: gpMsg3 7.5s ease-out infinite; }
+
+@keyframes gpCardIn1Clear {
+  0%, 3% { opacity: 0; transform: translateY(8px); }
+  9%, 90% { opacity: 1; transform: translateY(0); }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpCardIn2Clear {
+  0%, 9% { opacity: 0; transform: translateY(8px); }
+  15%, 90% { opacity: 1; transform: translateY(0); }
+  96%, 100% { opacity: 0; }
+}
+@keyframes gpMoleBubble2 {
+  0%, 30% { opacity: 0; transform: translateY(6px); }
+  36%, 61% { opacity: 1; transform: translateY(0); }
+  64%, 100% { opacity: 0; }
+}
+
+/* 4. Blind Matrix */
+.gp-grid-clue { animation: gpCardIn1Clear 7s ease-out infinite; }
+.gp-grid-tile-1-bg { animation: gpGridBg1 7s linear infinite; }
+.gp-grid-tile-1-txt { animation: gpGridTxt1 7s linear infinite; }
+.gp-grid-tile-2-bg { animation: gpGridBg2 7s linear infinite; }
+.gp-grid-tile-2-txt { animation: gpGridTxt2 7s linear infinite; }
+.gp-grid-black { transform-box: fill-box; transform-origin: center; animation: gpGridBlack 7s ease-in-out infinite; }
+.gp-grid-cursor { animation: gpGridCursor 7s ease-in-out infinite; }
+
+@keyframes gpGridBg1 {
+  0%, 30% { fill: var(--glass-bg-elevated); stroke: var(--glass-border); }
+  34%, 92% { fill: #ef4444; stroke: #b91c1c; }
+  97%, 100% { fill: var(--glass-bg-elevated); stroke: var(--glass-border); }
+}
+@keyframes gpGridTxt1 {
+  0%, 30% { fill: var(--text-main); }
+  34%, 92% { fill: #ffffff; }
+  97%, 100% { fill: var(--text-main); }
+}
+@keyframes gpGridBg2 {
+  0%, 54% { fill: var(--glass-bg-elevated); stroke: var(--glass-border); }
+  58%, 92% { fill: #ef4444; stroke: #b91c1c; }
+  97%, 100% { fill: var(--glass-bg-elevated); stroke: var(--glass-border); }
+}
+@keyframes gpGridTxt2 {
+  0%, 54% { fill: var(--text-main); }
+  58%, 92% { fill: #ffffff; }
+  97%, 100% { fill: var(--text-main); }
+}
+@keyframes gpGridBlack {
+  0%, 70% { transform: scale(1); }
+  74% { transform: scale(1.06); }
+  78% { transform: scale(0.97); }
+  82%, 100% { transform: scale(1); }
+}
+@keyframes gpGridCursor {
+  0%, 16% { transform: translate(119px, 24px) scale(1); opacity: 0; }
+  22% { transform: translate(53px, 64px) scale(1); opacity: 1; }
+  30% { transform: translate(53px, 64px) scale(0.72); opacity: 1; }
+  36% { transform: translate(53px, 64px) scale(1); opacity: 1; }
+  48% { transform: translate(223px, 64px) scale(1); opacity: 1; }
+  54% { transform: translate(223px, 64px) scale(0.72); opacity: 1; }
+  66% { transform: translate(146px, 110px) scale(1); opacity: 1; }
+  74% { transform: translate(172px, 102px) scale(1); opacity: 0.7; }
+  82%, 100% { transform: translate(172px, 102px); opacity: 0; }
+}
+
+/* 5. Blitz Gambit */
+.gp-quiz-bar { transform-box: fill-box; transform-origin: left center; animation: gpQuizBar 6.5s linear infinite; }
+.gp-quiz-cursor { animation: gpQuizCursor 6.5s ease-in-out infinite; }
+.gp-quiz-right-bg { animation: gpQuizBg 6.5s linear infinite; }
+.gp-quiz-before { animation: gpQuizPre 6.5s linear infinite; }
+.gp-quiz-after { animation: gpQuizPost 6.5s linear infinite; }
+.gp-quiz-streak { transform-box: fill-box; transform-origin: center; animation: gpQuizStreak 6.5s ease-out infinite; }
+
+@keyframes gpQuizBar {
+  0% { transform: scaleX(1); }
+  50%, 92% { transform: scaleX(0.32); }
+  100% { transform: scaleX(1); }
+}
+@keyframes gpQuizCursor {
+  0%, 30% { transform: translate(170px, 134px) scale(1); opacity: 0; }
+  36% { transform: translate(265px, 93px) scale(1); opacity: 1; }
+  45% { transform: translate(265px, 93px) scale(0.72); opacity: 1; }
+  51% { transform: translate(265px, 93px) scale(1); opacity: 1; }
+  58%, 100% { transform: translate(265px, 93px); opacity: 0; }
+}
+@keyframes gpQuizBg {
+  0%, 46% { fill: var(--glass-bg-elevated); stroke: var(--glass-border); }
+  50%, 92% { fill: #10b981; stroke: #059669; }
+  97%, 100% { fill: var(--glass-bg-elevated); stroke: var(--glass-border); }
+}
+@keyframes gpQuizPre {
+  0%, 46% { opacity: 1; }
+  50%, 94% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes gpQuizPost {
+  0%, 46% { opacity: 0; }
+  50%, 92% { opacity: 1; }
+  97%, 100% { opacity: 0; }
+}
+@keyframes gpQuizStreak {
+  0%, 48% { transform: scale(1); }
+  54% { transform: scale(1.14); }
+  62%, 100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-preview-svg * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

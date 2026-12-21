@@ -1,9 +1,42 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AVATAR_IDS, AVATAR_META, pickRandomAvatar } from "../lib/avatars";
 import { GAME_LIST } from "../lib/gameMeta";
 import { sound } from "../lib/sound";
 import { CritterAvatar, FrigaLogo } from "./CritterAvatar";
+import { GamePreviewSvg } from "./GamePreviewSvg";
 import { SegmentedControl } from "./GlassControls";
+
+function GameOptionCard({ game, active = false, onClick, trailing = null, role, ariaSelected, ariaExpanded, ariaHaspopup }) {
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-selected={ariaSelected}
+      aria-expanded={ariaExpanded}
+      aria-haspopup={ariaHaspopup}
+      onClick={onClick}
+      className={`w-full text-left rounded-2xl p-3 flex items-center gap-3 transition border ${
+        active
+          ? "border-[var(--accent-1)] bg-[var(--accent-soft)] shadow-sm ring-1 ring-[var(--accent-soft)]"
+          : "border-[var(--glass-border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]"
+      }`}
+    >
+      <div className="w-10 h-10 rounded-2xl bg-[var(--glass-bg-elevated)] border border-[var(--glass-border)] flex items-center justify-center text-xl shrink-0 shadow-sm">
+        {game.badge.split(" ")[0]}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="font-bold text-sm flex flex-wrap items-center gap-1.5 leading-snug">
+          <span className="break-words">{game.name}</span>
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
+            {game.badgeCount}
+          </span>
+        </div>
+        <div className="text-[11px] text-[var(--text-muted)] leading-snug line-clamp-2">{game.tagline}</div>
+      </div>
+      {trailing}
+    </button>
+  );
+}
 
 export function HomeView({
   name,
@@ -26,6 +59,8 @@ export function HomeView({
   onClearAlbum,
 }) {
   const [avatarsOpen, setAvatarsOpen] = useState(false);
+  const [gameMenuOpen, setGameMenuOpen] = useState(false);
+  const gameMenuRef = useRef(null);
   const [modeTab, setModeTab] = useState(() => (roomCodeInput ? "join" : "host"));
 
   useEffect(() => {
@@ -33,6 +68,26 @@ export function HomeView({
       setModeTab("join");
     }
   }, [roomCodeInput]);
+
+  useEffect(() => {
+    if (!gameMenuOpen) return;
+    const onOutside = (e) => {
+      if (gameMenuRef.current && !gameMenuRef.current.contains(e.target)) {
+        setGameMenuOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setGameMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [gameMenuOpen]);
+
+  const currentGame = GAME_LIST.find((g) => g.id === selectedGame) || GAME_LIST[0];
 
   return (
     <main className="relative z-10 max-w-5xl mx-auto px-3.5 sm:px-6 py-4 sm:py-7 flex flex-col gap-4 sm:gap-5">
@@ -168,7 +223,7 @@ export function HomeView({
           </details>
         </section>
 
-        <section className="glass-card p-4 sm:p-5 flex flex-col gap-3.5">
+        <section className="glass-card relative z-20 p-4 sm:p-5 flex flex-col gap-3.5">
           <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--accent-text)]">2. Host or Join Friends</div>
 
           <SegmentedControl
@@ -178,50 +233,81 @@ export function HomeView({
               { value: "host", label: "✨ Host New Game" },
               { value: "join", label: "🎟️ Join by Code" },
             ]}
-            onChange={setModeTab}
+            onChange={(val) => {
+              setGameMenuOpen(false);
+              setModeTab(val);
+            }}
           />
 
           {modeTab === "host" ? (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {GAME_LIST.map((game, idx) => {
-                  const active = selectedGame === game.id;
-                  const isLastOdd = GAME_LIST.length % 2 === 1 && idx === GAME_LIST.length - 1;
-                  return (
-                    <button
-                      key={game.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectGame(game.id);
-                        sound.playSelect();
-                      }}
-                      className={`text-left rounded-2xl p-3 flex items-center gap-3 transition border ${
-                        isLastOdd ? "sm:col-span-2" : ""
-                      } ${
-                        active
-                          ? "border-[var(--accent-1)] bg-[var(--accent-soft)] shadow-sm ring-1 ring-[var(--accent-soft)]"
-                          : "border-[var(--glass-border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)]"
+              <div ref={gameMenuRef} className="relative">
+                <GameOptionCard
+                  game={currentGame}
+                  active
+                  ariaHaspopup="listbox"
+                  ariaExpanded={gameMenuOpen}
+                  onClick={() => {
+                    setGameMenuOpen((o) => !o);
+                    sound.playClick();
+                  }}
+                  trailing={
+                    <span
+                      className={`w-7 h-7 rounded-xl bg-[var(--glass-bg-elevated)] border border-[var(--glass-border)] flex items-center justify-center text-xs font-extrabold text-[var(--accent-text)] shrink-0 transition-transform duration-150 ${
+                        gameMenuOpen ? "rotate-180" : ""
                       }`}
+                      aria-hidden="true"
                     >
-                      <div className="w-10 h-10 rounded-2xl bg-[var(--glass-bg-elevated)] border border-[var(--glass-border)] flex items-center justify-center text-xl shrink-0 shadow-sm">
-                        {game.badge.split(" ")[0]}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-bold text-sm flex flex-wrap items-center gap-1.5 leading-snug">
-                          <span className="break-words">{game.name}</span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
-                            {game.badgeCount}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-[var(--text-muted)] leading-snug line-clamp-2">{game.tagline}</div>
-                      </div>
-                    </button>
-                  );
-                })}
+                      ▾
+                    </span>
+                  }
+                />
+
+                {gameMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Choose a game"
+                    className="absolute left-0 right-0 top-full mt-2 z-50 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg-elevated)] backdrop-blur-2xl shadow-2xl p-2 flex flex-col gap-1.5 max-h-[60vh] overflow-y-auto"
+                  >
+                    {GAME_LIST.map((game) => {
+                      const active = selectedGame === game.id;
+                      return (
+                        <GameOptionCard
+                          key={game.id}
+                          game={game}
+                          active={active}
+                          role="option"
+                          ariaSelected={active}
+                          onClick={() => {
+                            onSelectGame(game.id);
+                            setGameMenuOpen(false);
+                            sound.playSelect();
+                          }}
+                          trailing={
+                            active ? (
+                              <span className="text-xs font-extrabold text-[var(--accent-text)] shrink-0 px-1" aria-hidden="true">
+                                ✓
+                              </span>
+                            ) : null
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <button type="button" className="btn-primary py-3.5 px-5 text-base w-full" onClick={onCreateRoom}>
-                <span>Host {GAME_LIST.find((g) => g.id === selectedGame)?.name || "Gathering"}</span>
+              <GamePreviewSvg gameId={currentGame.id} />
+
+              <button
+                type="button"
+                className="btn-primary py-3.5 px-5 text-base w-full"
+                onClick={() => {
+                  setGameMenuOpen(false);
+                  onCreateRoom();
+                }}
+              >
+                <span>Host {currentGame.name}</span>
                 <span>→</span>
               </button>
             </>
