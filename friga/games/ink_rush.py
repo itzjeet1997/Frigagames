@@ -930,7 +930,7 @@ class InkRushGame(GamePlugin):
             })
             return
 
-        if norm_guess == norm_secret:
+        if norm_guess == norm_secret or (norm_secret and norm_guess.replace(" ", "") == norm_secret.replace(" ", "")):
             player.guessed = True
             player.streak += 1
             self.guess_order.append(player.id)

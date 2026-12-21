@@ -164,9 +164,16 @@ export function renderGameLobbySettings(container, state, isHost, sendWs, sendSe
       clearTimeout(timer);
       timer = setTimeout(() => sendSettingsUpdate({ custom_words: ta.value }), 350);
     });
-    customBlock.append(labelRow, ta, makePackShareRow("ink", () => ({ words: s.custom_words || [] }), (data) => {
+    const shareRow = makePackShareRow("ink", () => ({ words: s.custom_words || [] }), (data) => {
       if (Array.isArray(data.words)) sendSettingsUpdate({ custom_words: data.words.join(", ") });
-    }, isHost));
+    }, isHost);
+    if (isHost) {
+      const load1kBtn = el("button", "btn btn-glass btn-xs", "📥 Load 1,000 Words");
+      load1kBtn.type = "button";
+      load1kBtn.addEventListener("click", () => sendWs({ type: "load_custom_1000" }));
+      shareRow.appendChild(load1kBtn);
+    }
+    customBlock.append(labelRow, ta, shareRow);
     const customCount = (s.custom_words || []).length;
     container.appendChild(
       makeAccordion("ink_custom", `✍️ Custom Words & Pack Share${customCount ? ` (${customCount})` : ""}`, customBlock, customCount > 0)

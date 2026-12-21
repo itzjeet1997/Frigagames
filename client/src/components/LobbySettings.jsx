@@ -164,7 +164,7 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
 
         <details className="rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-subtle)] p-3">
           <summary className="cursor-pointer text-sm font-bold flex items-center justify-between">
-            <span>✍️ Custom Words &amp; Pack Share</span>
+            <span>✍️ Custom Words &amp; Pack Share {(s.custom_words || []).length > 0 ? `(${(s.custom_words || []).length})` : ""}</span>
             <span className="text-xs text-[var(--text-muted)]">▾</span>
           </summary>
           <div className="flex flex-col gap-2.5 mt-2.5">
@@ -175,7 +175,28 @@ export function LobbySettings({ roomState, isHost, isSpectator, isAudience, send
               disabled={!isHost}
               onChange={(val) => onUpdateSettings({ custom_only: val })}
             />
+            {isHost && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn-glass px-3 py-1.5 text-xs"
+                  onClick={() => sendWs({ type: "load_custom_1000" })}
+                >
+                  📥 Load 1,000-Word Mega List
+                </button>
+                {(s.custom_words || []).length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-glass px-3 py-1.5 text-xs"
+                    onClick={() => onUpdateSettings({ custom_words: "" })}
+                  >
+                    🗑️ Clear Custom Words
+                  </button>
+                )}
+              </div>
+            )}
             <textarea
+              key={`cw_${(s.custom_words || []).length}`}
               rows={2}
               className="friga-input text-xs"
               disabled={!isHost}

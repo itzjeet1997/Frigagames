@@ -201,18 +201,40 @@ async def run_tests() -> None:
     await c2.send_json({"type": "transfer_host", "targetId": p1_id})
     await c1.recv_state(lambda m: next(p for p in m["players"] if p["id"] == p1_id)["isHost"] is True)
 
+    await c1.send_json({"type": "load_custom_1000"})
+    st_1k = await c1.recv_state(lambda m: len(m["settings"]["custom_words"]) == 1000)
+    assert len(st_1k["settings"]["custom_words"]) == 1000
+
     await c1.send_json({
         "type": "update_settings",
         "rounds": 1,
         "draw_time": 30,
         "word_choices": 2,
-        "custom_words": ["apple", "banana"],
+        "custom_words": ["rolling pin", "ice cream"],
         "custom_only": True,
     })
-    await c1.recv_state(lambda m: m["settings"]["rounds"] == 1)
+    await c1.recv_state(lambda m: m["settings"]["rounds"] == 1 and m["settings"]["custom_words"] == ["rolling pin", "ice cream"])
     await c1.send_json({"type": "start_game"})
     st_choose = await c1.recv_state(lambda m: m["game"]["phase"] == "choosing")
     drawer_id = st_choose["game"]["drawerId"]
+    drawer_c, guesser_c = (c1, c2) if drawer_id == p1_id else (c2, c1)
+    choices_msg = await drawer_c.recv_until("word_choices")
+    word = choices_msg["choices"][0]
+    await drawer_c.send_json({"type": "choose_word", "word": word})
+    await guesser_c.recv_state(lambda m: m["game"]["phase"] == "drawing")
+    # Space-flexible guess check (e.g. "rollingpin" matches "rolling pin")
+    await guesser_c.send_json({"type": "guess_chat", "text": word.replace(" ", "")})
+    guessed_ev = await c1.recv_until("player_guessed")
+    assert guessed_ev["points"] > 0
+
+    # Reset match to test stroke + skip turn cleanly
+    room = room_manager.get_room(room_code)
+    assert room is not None
+    await room.game.reset_to_lobby()
+    await c1.recv_state(lambda m: m["game"]["phase"] == "lobby")
+    await c1.send_json({"type": "start_game"})
+    st_choose2 = await c1.recv_state(lambda m: m["game"]["phase"] == "choosing")
+    drawer_id = st_choose2["game"]["drawerId"]
     drawer_c, guesser_c = (c1, c2) if drawer_id == p1_id else (c2, c1)
     choices_msg = await drawer_c.recv_until("word_choices")
     word = choices_msg["choices"][0]

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from friga.games import GAME_REGISTRY, GamePlugin
-from friga.words import get_pack_catalog, get_thats_odd_categories
+from friga.words import CUSTOM_1000_WORDS, WORD_PACKS, get_pack_catalog, get_thats_odd_categories
 from friga.ws import WebSocketConnection
 
 ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -87,7 +87,7 @@ class Room:
             "draw_time": 80,
             "word_choices": 3,
             "max_hints": 2,
-            "packs": ["classic", "food", "animals", "pop_culture", "tech_gaming", "actions"],
+            "packs": list(WORD_PACKS.keys()),
             "custom_words": [],
             "custom_only": False,
             "ink_vanishing": False,
@@ -516,7 +516,7 @@ class Room:
                 "word_choices": word_choices,
                 "max_hints": max_hints,
                 "packs": [str(p) for p in packs],
-                "custom_words": custom_words[:150],
+                "custom_words": custom_words[:1500],
                 "custom_only": bool(payload.get("custom_only", self.settings["custom_only"])),
                 "ink_vanishing": bool(payload.get("ink_vanishing", self.settings["ink_vanishing"])),
                 "ink_panic": bool(payload.get("ink_panic", self.settings["ink_panic"])),
@@ -533,6 +533,24 @@ class Room:
                 "grid_turn_time": grid_turn_time,
                 "blitz_rounds": blitz_rounds,
                 "blitz_time": blitz_time,
+            })
+            await self.broadcast_state()
+            return
+
+        if msg_type == "load_custom_1000":
+            if not player.is_host or self.game.phase != "lobby":
+                return
+            merged = list(self.settings.get("custom_words", []))
+            seen = {w.strip().lower() for w in merged}
+            for w in CUSTOM_1000_WORDS:
+                if w.lower() not in seen:
+                    seen.add(w.lower())
+                    merged.append(w)
+            self.settings["custom_words"] = merged[:1500]
+            await self.broadcast({
+                "type": "system_notice",
+                "message": f"📚 Loaded {len(self.settings['custom_words'])} custom Sketch Roulette words!",
+                "tone": "info",
             })
             await self.broadcast_state()
             return
